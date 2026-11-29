@@ -56,15 +56,16 @@ export function createSkyMaterial(sun){
         color+=vec3(.98,.79,.54)*smoothstep(.99984,.99995,glow);
 
         if(d.y>.02){
+          float driftTime=time/3.;
           float fade=smoothstep(.025,.19,d.y);
           vec2 upper=(cameraPosition.xz+d.xz*((3800.-cameraPosition.y)/d.y))*.00062;
-          upper+=vec2(4.7,-3.4)+time*vec2(.002,-.003);
+          upper+=vec2(4.7,-3.4)+driftTime*vec2(-.009,-.004);
           float veil=valueNoise(vec2(upper.x*.46,upper.y*1.85))
             *(.60+.40*valueNoise(rotateNoise(upper)*2.9));
           color=mix(color,vec3(.69,.76,.84),smoothstep(.48,.80,veil)*fade*.41);
 
           vec2 lower=(cameraPosition.xz+d.xz*((2050.-cameraPosition.y)/d.y))*.0012;
-          lower+=vec2(-3.2,1.6)+time*vec2(-.006,-.003);
+          lower+=vec2(-3.2,1.6)+driftTime*vec2(-.034,-.092);
           float density=cloudDensity(lower);
           float coverage=smoothstep(.49,.62,density)*fade;
           if(coverage>.001){

@@ -545,18 +545,23 @@ async function runWalkthrough(){
       vec2 ripple(vec2 p,vec2 dir,float waveNumber,float speed,float steepness){
         return dir*cos(dot(p,dir)*waveNumber-time*speed)*steepness;
       }
-      vec2 waterSlope(vec2 p,float footprint){
-        vec2 moving=p-vec2(-.34,1.08)*time;
+      vec2 waterSlope(vec2 p,float footprint,float flowScale){
+        vec2 moving=p-vec2(-.34,1.08)*time*flowScale;
         vec2 flow=vec2(dot(moving,vec2(.95,.31)),dot(moving,vec2(-.31,.95)));
         vec2 eddies=vec2(noise(flow*vec2(.23,.13)),noise(flow.yx*vec2(.19,.28)+19.))-.5;
-        vec2 shaped=flow+eddies*2.6;
-        float energy=mix(.28,1.34,noise(flow*vec2(.37,.24)+eddies));
+        vec2 seams=flow*vec2(.17,.065)+eddies*.7;
+        float gust=noise(seams+vec2(0.,.07)*time*flowScale);
+        float patches=smoothstep(.24,.76,gust);
+        vec2 shaped=flow+eddies*4.3+vec2(gust*1.8,gust*-.9);
+        float energy=mix(.32,1.42,patches)*mix(.67,1.24,noise(flow*.47+eddies));
+        vec2 capillary=vec2(noise(shaped*1.18),noise(shaped.yx*1.37+17.))-.5;
         vec2 chop=ripple(shaped,vec2(.93,.37),3.6,1.92,.048)
           +ripple(shaped.yx,vec2(-.44,.90),5.1,2.77,.036).yx
           +ripple(flow+eddies*3.2,vec2(.28,.96),1.53,1.20,.025);
         chop*=energy;
         vec2 fine=ripple(shaped,vec2(.81,-.58),12.5,4.1,.026)
-          +ripple(shaped,vec2(.57,.82),18.4,5.7,.019);
+          +ripple(shaped+capillary*.28,vec2(.57,.82),18.4,5.7,.019);
+        fine=(fine+capillary*.024)*mix(.2,1.1,patches);
         chop*=1.-smoothstep(.38,2.2,footprint);
         fine*=1.-smoothstep(.065,.34,footprint);
         vec2 world=mat2(.95,-.31,.31,.95)*(chop+fine);
@@ -584,7 +589,8 @@ async function runWalkthrough(){
 
         float dist=length(cameraPosition-point);
         float footprint=max(length(dFdx(p)),length(dFdy(p)));
-        vec2 slope=waterSlope(p,footprint);
+        float flowScale=intake?.35:1.;
+        vec2 slope=waterSlope(p,footprint,flowScale)*mix(.45,1.,flowScale);
         vec3 view=normalize(cameraPosition-point);
         vec2 behind=p-wake.xy;
         float lengthwise=dot(behind,wake.zw);
@@ -597,8 +603,8 @@ async function runWalkthrough(){
         vec3 n=normalize(vec3(-slope.x,1.,.0027-slope.y));
         float viewNormal=clamp(dot(view,n),0.,1.);
         float fresnel=.021+.979*pow(1.-viewNormal,5.);
-        float current=noise((p-time*vec2(-.25,.88))*vec2(.065,.034));
-        float sediment=noise((p-time*vec2(-.24,1.02))*vec2(.22,.057)+current*.57);
+        float current=noise((p-time*flowScale*vec2(-.25,.88))*vec2(.065,.034));
+        float sediment=noise((p-time*flowScale*vec2(-.24,1.02))*vec2(.22,.057)+current*.57);
         float shallow=1.-smoothstep(.49,.98,channel.g);
         vec3 deep=mix(vec3(.023,.083,.072),vec3(.049,.132,.109),current);
         vec3 color=mix(deep,vec3(.212,.225,.147),shallow*.70);
@@ -931,14 +937,18 @@ async function runWalkthrough(){
   resize();
 
   const held=(...options)=>Number(options.some(key=>keys.has(key)));
-  let last=performance.now(), stride=0;
+  const skyStart=performance.now();
+  let last=skyStart, stride=0;
   let shadowWidth=0;
   const shadowCenter=new T.Vector3();
   function render(now){
     const dt=Math.min(.05,(now-last)/1000);
     last=now;
     if(!motion.matches) elapsed+=dt;
-    sky.material.uniforms.time.value=elapsed;
+    // Cloud drift is world motion and should stay visible when camera
+    // motion effects are reduced or the renderer drops frames.
+    const skyTime=(now-skyStart)/1000;
+    sky.material.uniforms.time.value=skyTime;
     river.material.uniforms.time.value=elapsed;
     if(mode==='boat'){
       const throttle=held('KeyW','ArrowUp')-held('KeyS','ArrowDown');
