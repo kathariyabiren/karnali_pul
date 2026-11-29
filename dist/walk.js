@@ -2,7 +2,7 @@ import * as T from 'three';
 import {addTerrainDetail,createSkyMaterial} from './landscape.js';
 import {addVegetation} from './vegetation.js';
 import {createBoat} from './boat.js';
-import {buildApproaches} from './approaches.js';
+import {buildApproaches,setPavementUV} from './approaches.js';
 import {buildChisapani} from './town.js';
 
 const $ = selector => document.querySelector(selector);
@@ -94,9 +94,7 @@ function roadTexture(){
       const i=(y*image.width+x)*4;
       const mottling=7*Math.sin(x*.061+Math.sin(y*.035)*3)+4*Math.sin(y*.174-x*.117);
       const grit=(random()-.5)*24+(random()<.037?random()*35:0);
-      const wheelWear=[.19,.36,.64,.81].reduce((value, lane)=>
-        value+10*Math.exp(-(((y/image.height-lane)/.034)**2)),0);
-      const gray=119+mottling+grit-wheelWear;
+      const gray=110+mottling+grit;
       pixels.data.set([gray,gray*.96,gray*.89,255],i);
     }
   }
@@ -104,7 +102,7 @@ function roadTexture(){
   const texture=new T.CanvasTexture(image);
   texture.colorSpace=T.SRGBColorSpace;
   texture.wrapS=texture.wrapT=T.RepeatWrapping;
-  texture.repeat.set(42,1);
+
   texture.anisotropy=Math.min(8,renderer.capabilities.getMaxAnisotropy());
   return texture;
 }
@@ -116,7 +114,7 @@ function deckStrip(start,end,left,right,surface,offset=0,downward=false){
     const x=T.MathUtils.lerp(start,end,uv.getX(index));
     const z=T.MathUtils.lerp(left,right,downward?uv.getY(index):1-uv.getY(index));
     positions.setXYZ(index,x,deckSurface(x,z)+offset,z);
-    if(surface.map) uv.setY(index,(trafficRail-z)/(2*trafficRail));
+    if(surface.map) setPavementUV(uv,index,x,z);
   }
   geometry.computeVertexNormals();
   const mesh=new T.Mesh(geometry,surface);
@@ -422,7 +420,7 @@ async function runWalkthrough(){
   const worldToU=(x,z)=>originU+(x*axisEast-z*axisSouth)/pixelMeters;
   const worldToV=(x,z)=>originV+(x*axisSouth+z*axisEast)/pixelMeters;
   const baseGround=(x,z)=>ground(worldToU(x,z),worldToV(x,z),x,z);
-  const highways=buildApproaches({data:mapData,scene,start:xStart,end:xEnd,grade,
+  const highways=await buildApproaches({data:mapData,scene,start:xStart,end:xEnd,grade,halfRoadWidth:trafficRail,
     sampleHeight:baseGround,roadTexture:roadway.map});
 
   const geo=new T.PlaneGeometry(1,1,columns-1,rows-1);

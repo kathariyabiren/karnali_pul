@@ -2,6 +2,13 @@ import * as T from 'three';
 
 const cell=48;
 const clamp=T.MathUtils.clamp;
+const bazarLabel='चिसापानी बजार';
+const bridgeLabel='कर्णाली पुल';
+const devanagari='700 88px "Noto Sans Devanagari"';
+
+export function setPavementUV(uv,index,x,z){
+  uv.setXY(index,x/12,z/6);
+}
 
 function makePath(points,{sampleHeight,joinHeight,width,area}){
   const curve=new T.CatmullRomCurve3(points.map(([x,z])=>new T.Vector3(x,0,z)));
@@ -20,13 +27,13 @@ function makePath(points,{sampleHeight,joinHeight,width,area}){
 }
 
 function addRibbon(paths,surface,scene,inner,outer,lift=0){
-  const vertices=[],uv=[],indices=[];
+  const vertices=[],indices=[];
   for(const path of paths){
     const offset=vertices.length;
     for(const p of path){
       for(const side of [inner,outer]){
-        vertices.push(p.x+p.nx*side,p.y-.015*Math.min(Math.abs(side),p.width)+lift,p.z+p.nz*side);
-        uv.push(p.distance/13,(side+5)/10);
+        const x=p.x+p.nx*side,z=p.z+p.nz*side;
+        vertices.push(x,p.y-.015*Math.min(Math.abs(side),p.width)+lift,z);
       }
       if(vertices.length>offset+6){
         const i=vertices.length/3-4;
@@ -36,7 +43,11 @@ function addRibbon(paths,surface,scene,inner,outer,lift=0){
   }
   const geometry=new T.BufferGeometry();
   geometry.setAttribute('position',new T.Float32BufferAttribute(vertices,3));
-  geometry.setAttribute('uv',new T.Float32BufferAttribute(uv,2));
+  const uv=new T.Float32BufferAttribute(new Float32Array(vertices.length*2/3),2);
+  for(let index=0;index<vertices.length/3;index++){
+    setPavementUV(uv,index,vertices[index*3],vertices[index*3+2]);
+  }
+  geometry.setAttribute('uv',uv);
   geometry.setIndex(indices);
   geometry.computeVertexNormals();
   const mesh=new T.Mesh(geometry,surface);
@@ -44,12 +55,16 @@ function addRibbon(paths,surface,scene,inner,outer,lift=0){
   scene.add(mesh);
 }
 
-export function buildApproaches({data,scene,start,end,grade,sampleHeight,roadTexture}){
+export async function buildApproaches({data,scene,start,end,grade,sampleHeight,roadTexture,halfRoadWidth}){
   const westPoints=[[start,0],[start-15,0],...data.west.slice(1)];
   const eastPoints=[[end,0],[end+16,0],...data.east.slice(1).map(([x,z],i)=>
     [x,z*T.MathUtils.smoothstep(i,0,4)])];
-  const west=makePath(westPoints,{sampleHeight,joinHeight:grade(start),width:3.65,area:'Chisapani Bazar'});
-  const east=makePath(eastPoints,{sampleHeight,joinHeight:grade(end),width:3.65,area:'Bardiya approach'});
+  const west=makePath(westPoints,{sampleHeight,joinHeight:grade(start),width:halfRoadWidth,area:'Chisapani Bazar'});
+  const east=makePath(eastPoints,{sampleHeight,joinHeight:grade(end),width:halfRoadWidth,area:'Bardiya approach'});
+  // Match the bridge cross-section exactly at each abutment.
+  west[0].nx=east[0].nx=0;
+  west[0].nz=-1;
+  east[0].nz=1;
   const sideStreets=data.streets.map(points=>makePath(points,{
     sampleHeight,width:2.15,area:'Chisapani Bazar'
   }));
@@ -74,12 +89,13 @@ export function buildApproaches({data,scene,start,end,grade,sampleHeight,roadTex
     }
   }
 
-  function nearest(x,z){
+  function nearest(x,z,highwayOnly=false){
     const entries=index.get(Math.floor(x/cell)+','+Math.floor(z/cell));
     if(!entries) return null;
     let bestSq=Infinity, closest=null;
     for(const entry of entries){
       const {a,dx,dz,lengthSq}=entry;
+      if(highwayOnly&&a.width!==halfRoadWidth) continue;
       const t=clamp(((x-a.x)*dx+(z-a.z)*dz)/lengthSq,0,1);
       const px=a.x+dx*t,pz=a.z+dz*t;
       const distanceSq=(x-px)**2+(z-pz)**2;
@@ -88,18 +104,25 @@ export function buildApproaches({data,scene,start,end,grade,sampleHeight,roadTex
         closest={entry,t,x:px,z:pz};
       }
     }
+    if(!closest) return null;
     const {entry,t}=closest;
     const {a,b}=entry;
     return {x:closest.x,z:closest.z,distance:Math.sqrt(bestSq),
       y:T.MathUtils.lerp(a.y,b.y,t),width:a.width,area:a.area};
   }
 
-  const asphalt=roadTexture.clone();
-  asphalt.repeat.set(1,1);
-  asphalt.needsUpdate=true;
-  const paved=new T.MeshStandardMaterial({map:asphalt,color:0xffffff,roughness:1,side:T.DoubleSide});
+  for(const street of sideStreets){
+    for(const point of street){
+      const highway=nearest(point.x,point.z,true);
+      if(!highway||highway.distance>=20) continue;
+      const merge=1-T.MathUtils.smoothstep(highway.distance,halfRoadWidth+1,20);
+      const gradeAtJunction=highway.y-.015*Math.min(highway.distance,halfRoadWidth);
+      point.y=T.MathUtils.lerp(point.y,gradeAtJunction-.008,merge);
+    }
+  }
+
+  const paved=new T.MeshStandardMaterial({map:roadTexture,roughness:1,side:T.DoubleSide});
   const shoulder=new T.MeshStandardMaterial({color:0x84765b,roughness:1,side:T.DoubleSide});
-  const street=new T.MeshStandardMaterial({map:asphalt,color:0xc9b3a0,roughness:1,side:T.DoubleSide});
   const marking=new T.MeshStandardMaterial({color:0xc7c5b2,roughness:1,side:T.DoubleSide});
   const edgePaint=new T.MeshStandardMaterial({color:0xd6a737,roughness:1,side:T.DoubleSide});
   function dashes(path,period){
@@ -122,8 +145,8 @@ export function buildApproaches({data,scene,start,end,grade,sampleHeight,roadTex
   for(const path of paths){
     const width=path[0].width,main=width>3;
     addRibbon([path],shoulder,scene,-width-.58,width+.58,-.026);
-    addRibbon([path],main?paved:street,scene,-width,0);
-    addRibbon([path],main?paved:street,scene,0,width);
+    addRibbon([path],paved,scene,-width,0);
+    addRibbon([path],paved,scene,0,width);
     if(main){
       addRibbon(dashes(path,9),marking,scene,-.05,.05,.009);
       const edges=dashes(path,4);
@@ -132,45 +155,63 @@ export function buildApproaches({data,scene,start,end,grade,sampleHeight,roadTex
     }
   }
 
-  const signPoint=west.find(p=>p.distance>=105);
-  const board=document.createElement('canvas');
-  board.width=768;
-  board.height=256;
-  const ctx=board.getContext('2d');
-  ctx.fillStyle='#e4e9d7';
-  ctx.fillRect(0,0,768,256);
-  ctx.fillStyle='#184d3f';
-  ctx.fillRect(10,10,748,236);
-  ctx.textAlign='center';
-  ctx.fillStyle='#f2f4ec';
-  ctx.font='bold 88px sans-serif';
-  ctx.fillText('चिसापानी बजार',384,113);
-  ctx.font='bold 57px sans-serif';
-  ctx.fillText('CHISAPANI BAZAR',384,199);
-  const lettering=new T.CanvasTexture(board);
-  lettering.colorSpace=T.SRGBColorSpace;
-  const sign=new T.Group();
-  const face=new T.Mesh(new T.PlaneGeometry(3.2,1.07),
-    new T.MeshStandardMaterial({map:lettering,roughness:.93}));
-  face.position.set(0,2.35,.045);
-  sign.add(face);
-  const pole=new T.MeshStandardMaterial({color:0x888b79,roughness:.9});
-  const back=new T.Mesh(new T.BoxGeometry(3.2,1.07,.07),pole);
-  back.position.y=2.35;
-  sign.add(back);
-  for(const x of [-1.13,1.13]){
-    const post=new T.Mesh(new T.BoxGeometry(.09,2.45,.09),pole);
-    post.position.set(x,1.09,0);
-    sign.add(post);
+  await document.fonts.load(devanagari,bazarLabel+' '+bridgeLabel);
+  function signMaterial(nepali,english){
+    const board=document.createElement('canvas');
+    board.width=768;
+    board.height=256;
+    const ctx=board.getContext('2d');
+    ctx.fillStyle='#e4e9d7';
+    ctx.fillRect(0,0,768,256);
+    ctx.fillStyle='#184d3f';
+    ctx.fillRect(10,10,748,236);
+    ctx.textAlign='center';
+    ctx.fillStyle='#f2f4ec';
+    ctx.font=devanagari;
+    ctx.fillText(nepali,384,112,690);
+    ctx.font='700 67px system-ui, sans-serif';
+    ctx.fillText(english,384,204,690);
+    const lettering=new T.CanvasTexture(board);
+    lettering.colorSpace=T.SRGBColorSpace;
+    return new T.MeshStandardMaterial({map:lettering,roughness:.93});
   }
-  sign.position.set(signPoint.x+signPoint.nx*5.7,signPoint.y-.29,signPoint.z+signPoint.nz*5.7);
-  sign.rotation.y=Math.atan2(-signPoint.nz,signPoint.nx);
-  scene.add(sign);
+  const postMaterial=new T.MeshStandardMaterial({color:0x888b79,roughness:.9});
+  const boardFace=new T.PlaneGeometry(3.2,1.07);
+  const boardBody=new T.BoxGeometry(3.2,1.07,.07);
+  function addBoard(path,distance,faceMaterial){
+    const point=path.find(p=>p.distance>=distance);
+    const sign=new T.Group();
+    for(const side of [-1,1]){
+      const face=new T.Mesh(boardFace,faceMaterial);
+      face.position.set(0,2.35,side*.038);
+      face.rotation.y=side<0?Math.PI:0;
+      sign.add(face);
+    }
+    const back=new T.Mesh(boardBody,postMaterial);
+    back.position.y=2.35;
+    sign.add(back);
+    const x=point.x+point.nx*5.7,z=point.z+point.nz*5.7;
+    const base=Math.min(-.85,sampleHeight(x,z)-point.y-.2);
+    const top=2.31;
+    const postGeometry=new T.BoxGeometry(.09,top-base,.09);
+    for(const side of [-1,1]){
+      const post=new T.Mesh(postGeometry,postMaterial);
+      post.position.set(side*1.13,(top+base)/2,0);
+      sign.add(post);
+    }
+    sign.position.set(x,point.y,z);
+    sign.rotation.y=Math.atan2(point.nz,-point.nx);
+    scene.add(sign);
+  }
+  addBoard(west,105,signMaterial(bazarLabel,'Chisapani Bazar'));
+  const bridgeSign=signMaterial(bridgeLabel,'Karanali Bridge');
+  addBoard(west,12,bridgeSign);
+  addBoard(east,12,bridgeSign);
 
   function spot(path,metres){
     const index=path.findIndex(p=>p.distance>=metres);
     const p=path[index],n=path[index+1];
     return {x:p.x,z:p.z,yaw:Math.atan2(p.x-n.x,p.z-n.z),pitch:.03};
   }
-  return {nearest,townStop:spot(west,145),eastStop:spot(east,228)};
+  return {nearest,townStop:spot(west,89),eastStop:spot(east,228)};
 }

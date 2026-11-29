@@ -60,3 +60,10 @@ body.drawing-view canvas{cursor:default}
 #boat-route{margin-top:6px;font-size:14px}
 
 .approach-stops{border-top:1px solid #ffffff32;margin-top:4px;padding-top:5px}
+
+@font-face{
+  font-family:"Noto Sans Devanagari";
+  src:url("./fonts/NotoSansDevanagari-Bold.ttf") format("truetype");
+  font-style:normal;
+  font-weight:700;
+}
