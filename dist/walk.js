@@ -489,15 +489,35 @@ async function runWalkthrough(){
         return mix(mix(hash(i),hash(i+vec2(1.,0.)),f.x),
                    mix(hash(i+vec2(0.,1.)),hash(i+vec2(1.,1.)),f.x),f.y);
       }
-      float waves(vec2 p,float detail){
-        vec2 flow=vec2(-.30,.95);
-        vec2 moving=p-flow*time*1.18;
-        vec2 ripples=vec2(dot(moving,vec2(.95,.30)),dot(moving,flow));
-        float warp=noise(ripples*.045);
-        float broad=noise(ripples*vec2(.16,.055)+warp*.72);
-        float small=noise(ripples*vec2(.46,.21)+vec2(warp*1.3,time*.08));
-        float fine=noise(ripples*vec2(1.55,.78)-vec2(time*.14,warp));
-        return broad*.58+small*.33+fine*.09*detail;
+      vec2 ripple(vec2 p,vec2 dir,float waveNumber,float speed,float steepness){
+        return dir*cos(dot(p,dir)*waveNumber-time*speed)*steepness;
+      }
+      vec2 waterSlope(vec2 p,float footprint){
+        vec2 moving=p-vec2(-.34,1.08)*time;
+        vec2 flow=vec2(dot(moving,vec2(.95,.31)),dot(moving,vec2(-.31,.95)));
+        vec2 eddies=vec2(noise(flow*vec2(.23,.13)),noise(flow.yx*vec2(.19,.28)+19.))-.5;
+        vec2 shaped=flow+eddies*2.6;
+        float energy=mix(.28,1.34,noise(flow*vec2(.37,.24)+eddies));
+        vec2 chop=ripple(shaped,vec2(.93,.37),3.6,1.92,.048)
+          +ripple(shaped.yx,vec2(-.44,.90),5.1,2.77,.036).yx
+          +ripple(flow+eddies*3.2,vec2(.28,.96),1.53,1.20,.025);
+        chop*=energy;
+        vec2 fine=ripple(shaped,vec2(.81,-.58),12.5,4.1,.026)
+          +ripple(shaped,vec2(.57,.82),18.4,5.7,.019);
+        chop*=1.-smoothstep(.38,2.2,footprint);
+        fine*=1.-smoothstep(.065,.34,footprint);
+        vec2 world=mat2(.95,-.31,.31,.95)*(chop+fine);
+        float swell=noise(flow*vec2(.22,.088));
+        vec2 swellSlope=vec2(noise((flow+vec2(.41,0.))*vec2(.22,.088))-swell,
+          noise((flow+vec2(0.,.41))*vec2(.22,.088))-swell);
+        return world+swellSlope*.48;
+      }
+      vec3 sampleReflection(vec2 uv,float blur){
+        vec2 x=vec2(blur,0.), y=vec2(0.,blur);
+        vec3 color=texture2D(reflectionMap,uv).rgb*.32;
+        color+=(texture2D(reflectionMap,uv+x).rgb+texture2D(reflectionMap,uv-x).rgb
+          +texture2D(reflectionMap,uv+y).rgb+texture2D(reflectionMap,uv-y).rgb)*.17;
+        return color;
       }
       void main(){
         vec2 p=point.xz;
@@ -508,39 +528,52 @@ async function runWalkthrough(){
         if(channel.r<.54) discard;
 
         float dist=length(cameraPosition-point);
-        float detail=1.-smoothstep(38.,240.,dist);
-        float wave=waves(p,detail);
-        vec2 slope=vec2(wave-waves(p+vec2(.39,0.),detail),wave-waves(p+vec2(0.,.39),detail));
-        vec3 n=normalize(vec3(slope.x*.88,1.,.0027+slope.y*.88));
+        float footprint=max(length(dFdx(p)),length(dFdy(p)));
+        vec2 slope=waterSlope(p,footprint);
         vec3 view=normalize(cameraPosition-point);
-        float fresnel=.025+.975*pow(1.-max(dot(view,n),0.),5.);
-        float current=noise(p*vec2(.038,.022)-vec2(-.014,.048)*time);
+        vec2 behind=p-wake.xy;
+        float lengthwise=dot(behind,wake.zw);
+        float across=dot(behind,vec2(-wake.w,wake.z));
+        float crosswise=abs(across);
+        float tail=smoothstep(2.,4.,lengthwise)*(1.-smoothstep(9.,34.,lengthwise));
+        float wakeOffset=crosswise-lengthwise*.29-.86;
+        float arms=exp(-wakeOffset*wakeOffset*4.0)*tail*wakeStrength;
+        slope+=vec2(across,1.)*arms*.040*cos(wakeOffset*13.);
+        vec3 n=normalize(vec3(-slope.x,1.,.0027-slope.y));
+        float viewNormal=clamp(dot(view,n),0.,1.);
+        float fresnel=.021+.979*pow(1.-viewNormal,5.);
+        float current=noise((p-time*vec2(-.25,.88))*vec2(.065,.034));
+        float sediment=noise((p-time*vec2(-.24,1.02))*vec2(.22,.057)+current*.57);
         float shallow=1.-smoothstep(.49,.98,channel.g);
-        vec3 deep=mix(vec3(.033,.123,.119),vec3(.063,.186,.159),current);
-        vec3 color=mix(deep,vec3(.235,.252,.167),shallow*.65);
-        color+=vec3(.035,.050,.044)*(wave-.5)*(1.-smoothstep(150.,570.,dist));
+        vec3 deep=mix(vec3(.023,.083,.072),vec3(.049,.132,.109),current);
+        vec3 color=mix(deep,vec3(.212,.225,.147),shallow*.70);
+        color+=vec3(.052,.067,.042)*(sediment-.5)*.55;
+        float brokenSurface=smoothstep(.035,.17,abs(slope.x+slope.y*.6));
+        color+=vec3(.022,.036,.042)*brokenSurface*(1.-smoothstep(.1,.85,view.y));
 
         vec2 projected=reflected.xy/reflected.w*.5+.5;
-        vec2 reflectionUV=projected+vec2(-slope.x,slope.y)*mix(.065,.027,detail);
+        float distortion=mix(.043,.20,smoothstep(0.,.46,view.y));
+        vec2 reflectionUV=projected+vec2(-slope.x,slope.y)*distortion;
         vec2 border=min(projected,1.-projected);
-        float reflectionWeight=smoothstep(0.,.05,min(border.x,border.y))*step(0.,reflected.w);
-        vec3 reflection=texture2D(reflectionMap,clamp(reflectionUV,vec2(.001),vec2(.999))).rgb;
-        reflection=mix(vec3(.32,.46,.52),reflection,reflectionWeight);
-        color=mix(color,reflection,fresnel*(1.-shallow*.38));
+        float reflectionWeight=smoothstep(0.,.07,min(border.x,border.y))*step(0.,reflected.w);
+        float blur=.0032+.0027*(1.-viewNormal);
+        vec3 reflection=sampleReflection(clamp(reflectionUV,vec2(.008),vec2(.992)),blur);
+        reflection=mix(vec3(.31,.43,.49),reflection,reflectionWeight);
+        color=mix(color,reflection*.91,fresnel*(.88-shallow*.28));
 
-        float glint=pow(max(dot(reflect(-sun,n),view),0.),140.);
-        color+=glint*vec3(.74,.54,.30);
-        float bankBreakup=noise(p*vec2(.21,.13)-vec2(-.06,.19)*time);
-        float bankFoam=(1.-smoothstep(.55,.66,channel.g))*smoothstep(.63,.88,bankBreakup);
-        color=mix(color,vec3(.62,.63,.53),bankFoam*.24);
+        float sunDot=max(dot(reflect(-sun,n),view),0.);
+        color+=(pow(sunDot,190.)*.81+pow(sunDot,34.)*.084)*vec3(.87,.68,.43);
+        float bankBreakup=noise(p*vec2(.25,.14)-vec2(-.065,.21)*time);
+        float bankFoam=(1.-smoothstep(.53,.65,channel.g))*smoothstep(.68,.88,bankBreakup);
+        color=mix(color,vec3(.57,.60,.52),bankFoam*.21);
         if(wakeStrength>.01){
-          vec2 behind=p-wake.xy;
-          float lengthwise=dot(behind,wake.zw);
-          float crosswise=abs(dot(behind,vec2(-wake.w,wake.z)));
-          float tail=smoothstep(2.,4.,lengthwise)*(1.-smoothstep(8.,31.,lengthwise));
-          float arms=1.-smoothstep(.12,.51,abs(crosswise-lengthwise*.28));
-          float turbulence=noise(vec2(lengthwise*.79-time*.9,crosswise*1.19));
-          color=mix(color,vec3(.57,.69,.65),wakeStrength*tail*arms*turbulence*.48);
+          float churn=noise(vec2(lengthwise*1.55-time*1.35,across*2.19));
+          float propWash=(1.-smoothstep(.38,1.56+max(lengthwise,0.)*.03,crosswise))*tail;
+          float spray=exp(-9.61*(crosswise-.84)*(crosswise-.84))
+            *smoothstep(-3.4,-2.,lengthwise)*(1.-smoothstep(.15,2.35,lengthwise));
+          float foam=(arms*.61+propWash*.31*wakeStrength+spray*.31*wakeStrength)
+            *smoothstep(.26,.81,churn);
+          color=mix(color,vec3(.67,.73,.65),clamp(foam,0.,.74));
         }
         color=mix(color,vec3(.40,.51,.59),1.-exp(-dist*dist*.00000024));
         gl_FragColor=vec4(color,1.);

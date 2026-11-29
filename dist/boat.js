@@ -102,10 +102,20 @@ export function createBoat(){
   }
   shell([[1,.35,1,1],[.98,.14,.98,.69],[.86,-.23,.90,.50],[.61,-.46,.79,.31]],hull);
   shell([[.981,.152,.981,.69],[.971,.105,.970,.67]],stripe);
-  shell([[1,.34,1,1],[.94,.13,.97,.69],[.78,-.25,.89,.47]],inside,.028);
+  const lining=[[1,.34,1,1],[.94,.13,.97,.69],[.78,-.25,.89,.47]];
+  shell(lining,inside,.028);
 
   // Fit the floorboards to the bottom outline, with narrow seams between boards.
-  const innerFloor=rim.map(p=>new T.Vector2(p.x*.74,-p.z*.88));
+  const floorHeight=.105;
+  const innerFloor=rim.map(p=>{
+    const rise=p.y-.35;
+    const top=lining[1],bottom=lining[2];
+    const fraction=(top[1]+rise*top[3]-floorHeight)/
+      (top[1]-bottom[1]+rise*(top[3]-bottom[3]));
+    const width=T.MathUtils.lerp(top[0],bottom[0],fraction)*.977;
+    const length=T.MathUtils.lerp(top[2],bottom[2],fraction)*.977;
+    return new T.Vector2(p.x*width,-p.z*length);
+  });
   const floorGeometry=new T.ShapeGeometry(new T.Shape(innerFloor));
   const floorUV=floorGeometry.attributes.uv;
   const floorPosition=floorGeometry.attributes.position;
@@ -114,7 +124,7 @@ export function createBoat(){
   }
   const deck=addMesh(floorGeometry,floorWood);
   deck.rotation.x=-Math.PI/2;
-  deck.position.y=.105;
+  deck.position.y=floorHeight;
   for(const x of [-.54,-.27,0,.27,.54]){
     const length=4.27-Math.abs(x)*1.3;
     block(trim,x,.109,.18,.008,.008,length);
