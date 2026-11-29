@@ -121,6 +121,39 @@ function deckStrip(start,end,left,right,surface,offset=0,downward=false){
   bridge.add(mesh);
 }
 const roadway=material(0xffffff,{map:roadTexture()});
+// Nepal Department of Roads Traffic Signs Manual, F5 (rural) and F9.
+// Paint is shaded as part of the crowned pavement and receives bridge shadows.
+roadway.onBeforeCompile=shader=>{
+  shader.vertexShader=`
+    varying vec2 roadPosition;
+    ${shader.vertexShader}
+  `.replace('#include <begin_vertex>',`
+    #include <begin_vertex>
+    roadPosition=transformed.xz;
+  `);
+  shader.fragmentShader=`
+    varying vec2 roadPosition;
+    float paintStripe(float lateral,float lineWidth,float dash,float period,float station){
+      vec2 pixel=max(fwidth(roadPosition),vec2(.001));
+      float crosswise=abs(lateral)-lineWidth*.5;
+      float along=abs(mod(station-dash*.5+period*.5,period)-period*.5)-dash*.5;
+      float coverage=1.-smoothstep(-pixel.y*.5,pixel.y*.5,crosswise);
+      coverage*=1.-smoothstep(-pixel.x*.5,pixel.x*.5,along);
+      return coverage;
+    }
+    ${shader.fragmentShader}
+  `.replace('#include <map_fragment>',`
+    #include <map_fragment>
+    float station=roadPosition.x-(${xStart.toFixed(1)});
+    float center=paintStripe(roadPosition.y,.10,2.,9.,station);
+    float edge=paintStripe(abs(roadPosition.y)-${(trafficRail-.18).toFixed(2)},.10,2.,4.,station);
+    if(station>=0.&&station<=${(xEnd-xStart).toFixed(1)}){
+      float wear=.93+diffuseColor.r*.24;
+      diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.79,.77,.69)*wear,center);
+      diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.89,.58,.046)*wear,edge);
+    }
+  `);
+};
 const slabEdge=deckWidth/2;
 deckStrip(xStart-36,xEnd+36,-trafficRail,0,roadway);
 deckStrip(xStart-36,xEnd+36,0,trafficRail,roadway);
