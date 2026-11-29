@@ -100,27 +100,64 @@ export function addTerrainDetail(surface){
       varying vec3 detailPosition;
       varying float terrainSlope;
       ${noiseSource}
+
+      float crownRelief(vec2 p){
+        vec2 cell=floor(p), local=fract(p);
+        float nearest=4.;
+        vec2 offset=vec2(0.);
+        for(int y=-1;y<=1;y++){
+          for(int x=-1;x<=1;x++){
+            vec2 neighbour=vec2(float(x),float(y));
+            vec2 id=cell+neighbour;
+            vec2 center=.18+.64*vec2(hashCell(id),hashCell(id+47.));
+            vec2 delta=local-neighbour-center;
+            float distanceSq=dot(delta,delta);
+            if(distanceSq<nearest){
+              nearest=distanceSq;
+              offset=delta;
+            }
+          }
+        }
+        float crown=1.-smoothstep(.025,.46,nearest);
+        float shade=dot(offset,vec2(-.67,.48));
+        return crown*(.37+shade*.65);
+      }
+
       ${shader.fragmentShader}
     `.replace('#include <map_fragment>',`
       #include <map_fragment>
-      float distanceToLand=length(cameraPosition-detailPosition);
-      float cover=smoothstep(.004,.040,diffuseColor.g-diffuseColor.r)
-        *smoothstep(.003,.035,diffuseColor.g-diffuseColor.b);
       vec2 land=detailPosition.xz;
-      float landVariation=valueNoise(land*.043);
-      float trees=valueNoise(rotateNoise(land)*.21);
-      float foliage=mix(trees,valueNoise(land*.63),.20*(1.-smoothstep(300.,900.,distanceToLand)));
-      float canopy=smoothstep(.22,.78,foliage);
-      float stones=valueNoise(rotateNoise(land)*.27+detailPosition.y*vec2(.074,.16));
-      float rock=smoothstep(.075,.37,terrainSlope)*(1.-cover*.86);
-      float strata=valueNoise(vec2(land.x*.15+land.y*.09,detailPosition.y*.42+stones*.75));
-      float soil=mix(stones,strata,rock);
-      float forestLight=.76+.47*canopy+.15*landVariation;
-      float openLight=.83+.31*soil+.10*landVariation;
-      float localLight=mix(openLight,forestLight,cover);
-      diffuseColor.rgb*=mix(localLight,1.,smoothstep(820.,3600.,distanceToLand));
-      diffuseColor.rgb=mix(diffuseColor.rgb,diffuseColor.rgb*vec3(1.09,1.015,.91),
-        rock*(.28+.44*strata));
+      float footprint=max(length(dFdx(land)),length(dFdy(land)));
+      float fineFade=1.-smoothstep(1.7,8.,footprint);
+      float crownFade=1.-smoothstep(3.,14.,footprint);
+      float colorScale=max(max(diffuseColor.r,diffuseColor.g),.035);
+      float green=(diffuseColor.g-diffuseColor.r)/colorScale;
+      float cover=smoothstep(.025,.31,green)
+        *smoothstep(.03,.29,(diffuseColor.g-diffuseColor.b)/colorScale);
+      float landVariation=valueNoise(land*.038)+valueNoise(rotateNoise(land)*.10)*.35;
+
+      // The coarse pattern reads as groups of trees from across the gorge.
+      // Smaller crowns separate as the camera approaches a slope.
+      float groves=valueNoise(rotateNoise(land)*.093);
+      float foliage=crownRelief(rotateNoise(land)*.24);
+      float needles=valueNoise(land*.91);
+      float forestLight=.80+.31*groves+.19*landVariation
+        +(foliage-.19)*.66*crownFade+(needles-.5)*.18*fineFade;
+
+      float rock=smoothstep(.066,.32,terrainSlope)*(1.-cover*.91);
+      float faults=valueNoise(rotateNoise(land)*.039);
+      vec2 bedding=vec2(land.x*.079+land.y*.050,
+        detailPosition.y*.31+land.x*.046-land.y*.022+faults*1.25);
+      float layers=valueNoise(bedding);
+      float chips=valueNoise(rotateNoise(land)*.47+detailPosition.y*.13);
+      float grain=valueNoise(land*1.13);
+      float bareLight=.84+.21*landVariation+(chips-.5)*.20*crownFade
+        +(grain-.5)*.19*fineFade;
+      bareLight+=rock*(smoothstep(.27,.70,layers)-.50)*.41;
+      vec3 soilTint=mix(vec3(.90,.93,1.02),vec3(1.14,1.04,.88),layers);
+      vec3 forests=diffuseColor.rgb*forestLight*mix(vec3(.94,1.,.94),vec3(1.06,1.015,.92),groves);
+      vec3 openGround=diffuseColor.rgb*bareLight*mix(vec3(1.),soilTint,rock*.68);
+      diffuseColor.rgb=mix(openGround,forests,cover);
     `);
   };
 }
