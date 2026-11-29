@@ -104,7 +104,7 @@ export function addTerrainDetail(surface){
       float crownRelief(vec2 p){
         vec2 cell=floor(p), local=fract(p);
         float nearest=4.;
-        vec2 offset=vec2(0.);
+        float crownSize=.46;
         for(int y=-1;y<=1;y++){
           for(int x=-1;x<=1;x++){
             vec2 neighbour=vec2(float(x),float(y));
@@ -114,13 +114,19 @@ export function addTerrainDetail(surface){
             float distanceSq=dot(delta,delta);
             if(distanceSq<nearest){
               nearest=distanceSq;
-              offset=delta;
+              crownSize=mix(.29,.55,hashCell(id+19.));
             }
           }
         }
-        float crown=1.-smoothstep(.025,.46,nearest);
-        float shade=dot(offset,vec2(-.67,.48));
-        return crown*(.37+shade*.65);
+        return 1.-smoothstep(.015,crownSize,nearest);
+      }
+
+      vec3 reliefNormal(vec3 position,vec3 baseNormal,float height){
+        vec3 dx=dFdx(position),dy=dFdy(position);
+        vec3 tangentX=cross(dy,baseNormal),tangentY=cross(baseNormal,dx);
+        float determinant=dot(dx,tangentX);
+        vec3 gradient=sign(determinant)*(dFdx(height)*tangentX+dFdy(height)*tangentY);
+        return normalize(baseNormal-gradient/max(abs(determinant),.00001));
       }
 
       ${shader.fragmentShader}
@@ -141,23 +147,38 @@ export function addTerrainDetail(surface){
       float groves=valueNoise(rotateNoise(land)*.093);
       float foliage=crownRelief(rotateNoise(land)*.24);
       float needles=valueNoise(land*.91);
-      float forestLight=.80+.31*groves+.19*landVariation
-        +(foliage-.19)*.66*crownFade+(needles-.5)*.18*fineFade;
+      float forestLight=.77+.33*groves+.17*landVariation
+        +(.55-foliage)*.11*crownFade+(needles-.5)*.15*fineFade;
 
       float rock=smoothstep(.066,.32,terrainSlope)*(1.-cover*.91);
       float faults=valueNoise(rotateNoise(land)*.039);
       vec2 bedding=vec2(land.x*.079+land.y*.050,
         detailPosition.y*.31+land.x*.046-land.y*.022+faults*1.25);
       float layers=valueNoise(bedding);
+      float exposedLayers=smoothstep(.29,.70,layers);
       float chips=valueNoise(rotateNoise(land)*.47+detailPosition.y*.13);
       float grain=valueNoise(land*1.13);
-      float bareLight=.84+.21*landVariation+(chips-.5)*.20*crownFade
-        +(grain-.5)*.19*fineFade;
-      bareLight+=rock*(smoothstep(.27,.70,layers)-.50)*.41;
+      float scree=smoothstep(.31,.77,chips)*smoothstep(.20,.72,grain);
+      float bareLight=.83+.22*landVariation+(chips-.5)*.16*crownFade
+        +(scree-.23)*.18*fineFade;
+      bareLight+=rock*(exposedLayers-.50)*.32;
+
+      // Heights are in metres. The broad terrain continues to come from the DEM.
+      float forestHeight=(foliage-.5)*(.39+groves*.20)*crownFade
+        +(needles-.5)*.07*fineFade;
+      float openHeight=(chips-.5)*.09*crownFade+(scree-.23)*.075*fineFade
+        +rock*(exposedLayers-.5)*.28*crownFade;
+      float surfaceHeight=mix(openHeight,forestHeight,cover);
       vec3 soilTint=mix(vec3(.90,.93,1.02),vec3(1.14,1.04,.88),layers);
       vec3 forests=diffuseColor.rgb*forestLight*mix(vec3(.94,1.,.94),vec3(1.06,1.015,.92),groves);
       vec3 openGround=diffuseColor.rgb*bareLight*mix(vec3(1.),soilTint,rock*.68);
       diffuseColor.rgb=mix(openGround,forests,cover);
+    `).replace('#include <normal_fragment_maps>',`
+      #include <normal_fragment_maps>
+      normal=reliefNormal(-vViewPosition,normal,surfaceHeight);
+    `).replace('#include <roughnessmap_fragment>',`
+      #include <roughnessmap_fragment>
+      roughnessFactor*=mix(1.,.79,rock*(.45+.55*exposedLayers));
     `);
   };
 }
