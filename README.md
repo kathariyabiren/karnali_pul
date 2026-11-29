@@ -23,7 +23,7 @@ Choose **Start flying** on the opening screen or **Fly** while walking. **WASD**
 
 ## Take a boat ride
 
-Select **Boat ride** to start upstream facing the bridge. Hold **W** to go forward, **S** to reverse, and **A/D** to steer. Hold **Shift** to boost and drag to look around, including up at the bridge as you pass beneath it. Touch controls are available. **Back to bridge** returns to your last walking position.
+Select **Boat ride** to start downstream facing the bridge and the mountains upstream. Hold **W** to go forward, **S** to reverse, and **A/D** to steer. Hold **Shift** to boost and drag to look around, including up at the bridge as you pass beneath it. Touch controls are available. **Back to bridge** returns to your last walking position.
 
 ## Bridge references
 

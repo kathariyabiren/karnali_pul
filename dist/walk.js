@@ -620,7 +620,7 @@ async function runWalkthrough(){
   const boat=createBoat();
   boat.visible=false;
   scene.add(boat);
-  const launch={x:-180,z:-64,heading:Math.PI};
+  const launch={x:-180,z:64,heading:0};
   const boatPosition=new T.Vector2();
   let boatHeading=launch.heading, boatSpeed=0, boatRoll=0;
   function canNavigate(x,z){
