@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="description" content="A first-person walk across Nepal’s Karnali Bridge in Chisapani.">
+<meta name="description" content="Walk across or fly over Nepal’s Karnali Bridge in Chisapani.">
 <title>Karnali Bridge Walk</title>
 <link rel="stylesheet" href="./style.css">
 </head>
@@ -14,8 +14,11 @@
 <main id="intro">
   <p class="eyebrow">A WALK ACROSS THE KARNALI RIVER</p>
   <h1>Karnali<br>Bridge</h1>
-  <p class="description">Cross the bridge on foot and look out over the river and wooded hills of Chisapani.</p>
-  <button id="start" type="button" disabled>Loading the bridge…</button>
+  <p class="description">Explore the bridge on foot or fly over the river and wooded hills of Chisapani.</p>
+  <div class="intro-actions">
+    <button id="start" type="button" disabled>Loading the bridge…</button>
+    <button id="start-flight" type="button" hidden>Start flying</button>
+  </div>
   <a class="drawing-link" href="./compare.html">Compare with the drawings</a>
 </main>
 <aside id="route" aria-label="Bridge viewpoints" hidden>
@@ -25,16 +28,27 @@
     <button data-stop="0">Kailali</button><button data-stop="1">River</button><button data-stop="2">Tower</button><button data-stop="3">Bardiya</button>
   </div>
 </aside>
+<aside id="flight" aria-label="Flight status" hidden>
+  <div class="route-title"><span>FLIGHT MODE</span><span id="altitude"></span></div>
+  <button id="top-view" type="button">Top view</button>
+</aside>
 <div id="reticle" hidden></div>
-<div id="touch" hidden aria-label="Walking controls">
+<div id="touch" hidden aria-label="Movement controls">
   <button data-key="KeyW" aria-label="Forward">↑</button>
   <button data-key="KeyA" aria-label="Step left">←</button>
   <button data-key="KeyS" aria-label="Backward">↓</button>
   <button data-key="KeyD" aria-label="Step right">→</button>
 </div>
+<div id="touch-flight" hidden aria-label="Altitude controls">
+  <button data-key="KeyE">Ascend</button>
+  <button data-key="KeyQ">Descend</button>
+</div>
 <footer>
   <span id="controls" hidden><kbd>W A S D</kbd> Move <span class="divider">/</span> Drag to look <span class="divider">/</span> <kbd>Shift</kbd> Run</span>
-  <button id="overview" hidden>Bridge overview</button>
+  <div id="mode-actions" hidden>
+    <button id="toggle-flight" type="button">Fly</button>
+    <button id="overview" type="button">Bridge overview</button>
+  </div>
 </footer>
 <div id="credits"><a href="https://cloudless.eox.at/">EOxCloudless · Copernicus Sentinel 2024</a> <span>·</span> <a href="https://registry.opendata.aws/terrain-tiles/">Mapzen elevation</a></div>
 <p id="error" role="alert" hidden></p>

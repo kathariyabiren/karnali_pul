@@ -33,7 +33,7 @@ kbd{font:700 12px system-ui;border:1px solid #e1efdc80;padding:3px 5px}
 .stops button{font-size:13px;border:0;background:transparent;padding:3px 4px}
 .stops button:hover{color:var(--lime)}
 #reticle{position:fixed;top:50%;left:50%;width:5px;height:5px;border-radius:50%;background:#f1ffd6;opacity:.65;pointer-events:none}
-#touch{position:fixed;bottom:62px;left:18px;display:grid;grid-template-columns:repeat(3,44px);gap:4px}
+#touch{position:fixed;bottom:96px;left:18px;display:grid;grid-template-columns:repeat(3,44px);gap:4px}
 #touch button{height:44px;touch-action:none}
 #touch button:first-child{grid-column:2}
 #touch button:nth-child(2){grid-column:1}
@@ -47,3 +47,12 @@ body.drawing-view > :not(#world):not(#error){display:none!important}
 body.drawing-view canvas{cursor:default}
 .drawing-link{display:block;width:max-content;margin-top:14px;color:#edf4e9;text-underline-offset:3px}
 .drawing-link:focus-visible{outline:2px solid var(--lime);outline-offset:4px}
+.intro-actions{display:flex;flex-wrap:wrap;gap:8px}
+#start-flight{padding:12px 16px;font-weight:700}
+#flight{position:fixed;right:clamp(18px,4vw,62px);top:clamp(65px,10vw,92px);width:min(260px,calc(100vw - 36px));padding:12px 14px;background:#142827dc;border:1px solid #ffffff44}
+#top-view{margin-top:9px;padding:6px 10px;font-size:14px}
+#mode-actions{display:flex;flex-wrap:wrap;gap:6px;margin-left:auto}
+#mode-actions button{padding:8px 12px;font-size:14px}
+#touch-flight{position:fixed;display:flex;flex-direction:column;gap:5px;bottom:96px;right:18px}
+#touch-flight button{min-height:44px;padding:5px 10px;touch-action:none}
+@media(max-width:700px){footer{flex-wrap:wrap}#controls{width:100%}#mode-actions button{font-size:12px}}

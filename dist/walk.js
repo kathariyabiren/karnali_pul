@@ -494,45 +494,99 @@ async function runWalkthrough(){
   const keys=new Set();
   const movementKeys=['KeyW','KeyA','KeyS','KeyD','ArrowUp','ArrowDown','ArrowLeft','ArrowRight','ShiftLeft','ShiftRight'];
   const touchDevice=matchMedia('(pointer:coarse)').matches;
-  const intro=$('#intro'), route=$('#route'), controlText=$('#controls'), overview=$('#overview');
+  const intro=$('#intro'), route=$('#route'), controlText=$('#controls');
+  const flightPanel=$('#flight'), toggleFlight=$('#toggle-flight');
+  const walkControls=controlText.innerHTML;
   const motion=matchMedia('(prefers-reduced-motion:reduce)');
-  let walking=false, drag=null, yaw=0, pitch=0, elapsed=0;
   const viewer=new T.Vector3();
+  const flightPosition=new T.Vector3();
+  const walkView={yaw:0,pitch:0};
+  let mode='intro', drag=null, yaw=0, pitch=0, elapsed=0;
   camera.rotation.order='YXZ';
-  if(touchDevice) controlText.textContent='Hold a direction to walk · Drag to look';
   function jump(index){
     const stop=stops[index];
     viewer.set(stop.x,deckSurface(stop.x,stop.z)+1.72,stop.z);
-    yaw=stop.yaw;
-    pitch=stop.pitch;
+    walkView.yaw=stop.yaw;
+    walkView.pitch=stop.pitch;
+    if(mode==='walk'){
+      yaw=stop.yaw;
+      pitch=stop.pitch;
+    }
     keys.clear();
   }
-  function setWalking(on){
-    walking=on;
-    document.body.classList.toggle('walking',on);
-    intro.hidden=on;
-    route.hidden=overview.hidden=controlText.hidden=$('#reticle').hidden=!on;
-    $('#touch').hidden=!on||!touchDevice;
+  function setMode(next){
+    if(mode==='walk'){
+      walkView.yaw=yaw;
+      walkView.pitch=pitch;
+    }
+    if(next==='fly'){
+      if(mode==='walk'){
+        flightPosition.set(viewer.x,deckSurface(viewer.x,viewer.z)+42,viewer.z);
+        pitch=-.32;
+      }else{
+        flightPosition.set(-128,deck+128,192);
+        camera.position.copy(flightPosition);
+        camera.lookAt(-75,deck,0);
+        yaw=camera.rotation.y;
+        pitch=camera.rotation.x;
+      }
+    }
+    if(next==='walk'){
+      yaw=walkView.yaw;
+      pitch=walkView.pitch;
+    }
+    mode=next;
+    const active=next!=='intro', flying=next==='fly';
+    document.body.classList.toggle('walking',active);
+    intro.hidden=active;
+    route.hidden=next!=='walk';
+    flightPanel.hidden=!flying;
+    $('#mode-actions').hidden=controlText.hidden=$('#reticle').hidden=!active;
+    $('#touch').hidden=!active||!touchDevice;
+    $('#touch-flight').hidden=!flying||!touchDevice;
+    toggleFlight.textContent=flying?'Land on bridge':'Fly';
+    toggleFlight.title=flying?'Return to your last position on the bridge (F)':'Enter flight mode (F)';
+    if(touchDevice){
+      controlText.textContent='Hold a direction to move · Drag to look';
+    }else{
+      controlText.innerHTML=flying
+        ? '<kbd>W A S D</kbd> Move <span class="divider">/</span> Drag to look <span class="divider">/</span> <kbd>E / Q</kbd> Ascend / descend <span class="divider">/</span> <kbd>Shift</kbd> Boost'
+        : walkControls;
+    }
     keys.clear();
     drag=null;
-    if(on) canvas.focus();
-    else $('#start').focus();
+    if(active) canvas.focus({preventScroll:true});
+    else $('#start').focus({preventScroll:true});
   }
-  $('#start').addEventListener('click',()=>{jump(0);setWalking(true);});
-  overview.addEventListener('click',()=>setWalking(false));
+  function topView(){
+    const halfWidth=290;
+    const height=halfWidth/(Math.tan(T.MathUtils.degToRad(camera.fov)/2)*camera.aspect);
+    flightPosition.set(-75,deck+clamp(height,330,1450),0);
+    yaw=0;
+    pitch=-Math.PI/2;
+    keys.clear();
+    canvas.focus({preventScroll:true});
+  }
+  jump(0);
+  $('#start').addEventListener('click',()=>{jump(0);setMode('walk');});
+  $('#start-flight').addEventListener('click',()=>{jump(0);setMode('fly');});
+  $('#overview').addEventListener('click',()=>setMode('intro'));
+  $('#top-view').addEventListener('click',topView);
+  toggleFlight.addEventListener('click',()=>setMode(mode==='fly'?'walk':'fly'));
   document.querySelectorAll('[data-stop]').forEach(button=>{
     button.addEventListener('click',()=>{jump(Number(button.dataset.stop));canvas.focus();});
   });
   canvas.tabIndex=-1;
   canvas.addEventListener('pointerdown',event=>{
-    if(!walking||event.button!==0||drag) return;
+    if(mode==='intro'||event.button!==0||drag) return;
     canvas.setPointerCapture(event.pointerId);
     drag={id:event.pointerId,x:event.clientX,y:event.clientY};
   });
   canvas.addEventListener('pointermove',event=>{
     if(drag?.id!==event.pointerId) return;
     yaw-=(event.clientX-drag.x)*.0042;
-    pitch=clamp(pitch-(event.clientY-drag.y)*.0042,-1.48,1.48);
+    const pitchLimit=mode==='fly'?Math.PI/2:1.48;
+    pitch=clamp(pitch-(event.clientY-drag.y)*.0042,-pitchLimit,pitchLimit);
     drag.x=event.clientX;
     drag.y=event.clientY;
   });
@@ -546,9 +600,20 @@ async function runWalkthrough(){
     button.addEventListener('lostpointercapture',()=>keys.delete(key));
   });
   window.addEventListener('keydown',event=>{
-    if(!walking) return;
-    if(event.code==='Escape') setWalking(false);
-    if(movementKeys.includes(event.code)){
+    if(mode==='intro'||event.ctrlKey||event.metaKey||event.altKey) return;
+    if(event.code==='Escape'){
+      setMode('intro');
+      return;
+    }
+    if(event.code==='KeyF'||(mode==='fly'&&event.code==='KeyT')){
+      event.preventDefault();
+      if(!event.repeat){
+        if(event.code==='KeyF') setMode(mode==='fly'?'walk':'fly');
+        else topView();
+      }
+      return;
+    }
+    if(movementKeys.includes(event.code)||(mode==='fly'&&['KeyE','KeyQ'].includes(event.code))){
       event.preventDefault();
       keys.add(event.code);
     }
@@ -573,24 +638,45 @@ async function runWalkthrough(){
     last=now;
     if(!motion.matches) elapsed+=dt;
     river.material.uniforms.time.value=elapsed;
-    if(walking){
+    if(mode!=='intro'){
       const forward=held('KeyW','ArrowUp')-held('KeyS','ArrowDown');
       const lateral=held('KeyD')-held('KeyA');
+      const boost=held('ShiftLeft','ShiftRight');
       yaw+=(held('ArrowLeft')-held('ArrowRight'))*dt*1.55;
-      const speed=held('ShiftLeft','ShiftRight')?10:3.8;
-      const step=dt*speed/Math.max(1,Math.hypot(forward,lateral));
-      viewer.x=clamp(viewer.x+(-Math.sin(yaw)*forward+Math.cos(yaw)*lateral)*step,xStart-11,xEnd+11);
-      viewer.z=clamp(viewer.z+(-Math.cos(yaw)*forward-Math.sin(yaw)*lateral)*step,-4.41,4.41);
-      camera.position.copy(viewer);
-      camera.position.y=deckSurface(viewer.x,viewer.z)+1.72;
-      if((forward||lateral)&&!motion.matches){
-        stride+=dt*speed*3;
-        camera.position.y+=Math.sin(stride)*.031;
+      const dx=-Math.sin(yaw)*forward+Math.cos(yaw)*lateral;
+      const dz=-Math.cos(yaw)*forward-Math.sin(yaw)*lateral;
+      if(mode==='fly'){
+        const vertical=held('KeyE')-held('KeyQ');
+        const speed=boost?145:42;
+        const step=dt*speed/Math.max(1,Math.hypot(dx,dz,vertical));
+        flightPosition.x=clamp(flightPosition.x+dx*step,-1850,1850);
+        flightPosition.z=clamp(flightPosition.z+dz*step,-1850,1850);
+        const {x,z}=flightPosition;
+        const u=originU+(x*axisEast-z*axisSouth)/pixelMeters;
+        const v=originV+(x*axisSouth+z*axisEast)/pixelMeters;
+        const bridgeFloor=x>xStart-36&&x<xEnd+36&&Math.abs(z)<7
+          ? deckSurface(x,z) : -Infinity;
+        const floor=Math.max(bridgeFloor,ground(u,v,x,z),waterLevel(z))+4;
+        flightPosition.y=clamp(flightPosition.y+vertical*step,floor,1500);
+        camera.position.copy(flightPosition);
+        const altitude=Math.round(flightPosition.y-deck);
+        $('#altitude').textContent=Math.abs(altitude)+(altitude<0?' m below deck':' m above deck');
+      }else{
+        const speed=boost?10:3.8;
+        const step=dt*speed/Math.max(1,Math.hypot(dx,dz));
+        viewer.x=clamp(viewer.x+dx*step,xStart-11,xEnd+11);
+        viewer.z=clamp(viewer.z+dz*step,-4.41,4.41);
+        camera.position.copy(viewer);
+        camera.position.y=deckSurface(viewer.x,viewer.z)+1.72;
+        if((forward||lateral)&&!motion.matches){
+          stride+=dt*speed*3;
+          camera.position.y+=Math.sin(stride)*.031;
+        }
+        const meters=clamp(Math.round(viewer.x-xStart),0,500);
+        $('#distance').textContent=meters+' / 500 m';
+        $('#position').style.left=(meters/5)+'%';
       }
       camera.rotation.set(pitch,yaw,0);
-      const meters=clamp(Math.round(viewer.x-xStart),0,500);
-      $('#distance').textContent=meters+' / 500 m';
-      $('#position').style.left=(meters/5)+'%';
     }else{
       const narrow=camera.aspect<.8;
       const drift=Math.sin(elapsed*.12)*9;
@@ -598,13 +684,13 @@ async function runWalkthrough(){
       camera.lookAt(narrow?-68:-106,32,0);
       camera.translateX(narrow?0:-48);
     }
-    const width=walking?44:310;
+    const width=mode==='walk'?44:310;
     if(width!==shadowWidth){
       Object.assign(sun.shadow.camera,{left:-width,right:width,top:width,bottom:-width});
       sun.shadow.camera.updateProjectionMatrix();
       shadowWidth=width;
     }
-    shadowCenter.set(walking?Math.round(viewer.x/5)*5:-75,deck,0);
+    shadowCenter.set(mode==='walk'?Math.round(viewer.x/5)*5:-75,deck,0);
     sun.target.position.copy(shadowCenter);
     sun.position.copy(shadowCenter).addScaledVector(sunDirection,260);
     sky.position.copy(camera.position);
@@ -614,4 +700,5 @@ async function runWalkthrough(){
   renderer.setAnimationLoop(render);
   $('#start').disabled=false;
   $('#start').textContent='Start walking';
+  $('#start-flight').hidden=false;
 }

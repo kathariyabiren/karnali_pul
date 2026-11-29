@@ -17,6 +17,10 @@ Open http://127.0.0.1:4173/ in a WebGL-capable browser and choose **Start walkin
 - On touchscreens, hold a direction button to walk and drag the scene to look.
 - Use **Kailali**, **River**, **Tower**, or **Bardiya** to jump to a viewpoint. Click **Bridge overview** or press **Escape** to return to the aerial view.
 
+## Fly over the bridge
+
+Choose **Start flying** on the opening screen or **Fly** while walking. **WASD** moves horizontally, **E** ascends, **Q** descends, and **Shift** boosts. Drag to look around. **T** or **Top view** places you directly above the bridge and points the camera straight down. **F** toggles flight during exploration. **Land on bridge** returns to the last walking position. Touchscreens have on-screen movement and altitude controls.
+
 ## Bridge references
 
 - [Karnali Cable-Stayed Bridge engineering study](https://www.nepjol.info/index.php/JIE/article/view/10873/8857)
