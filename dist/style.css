@@ -58,3 +58,5 @@ body.drawing-view canvas{cursor:default}
 @media(max-width:700px){footer{flex-wrap:wrap}#controls{width:100%}#mode-actions button{font-size:12px}}
 
 #boat-route{margin-top:6px;font-size:14px}
+
+.approach-stops{border-top:1px solid #ffffff32;margin-top:4px;padding-top:5px}

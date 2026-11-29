@@ -72,3 +72,9 @@ The original PDF crops were regenerated before applying a rigid rotation. Positi
 | Bardiya anchor | +0.37° | Intermediate and lower truss chords |
 
 The registered tower-front scan places the upper crossbeam edges roughly 87.0–91.5 m above deck and the lower crossbeam edges roughly 39.7–45.7 m above deck. The leg centerlines are approximately 14.8 m apart at deck level and 9.7 m at the top. The deck view indicates a floor-beam underside about 0.99 m below the crown a lower chord centerline about 3.5 m below the crown, and transverse brace connections about 4.2 m off center. These values are approximate readings from the scan linework. The 120 m tower height and 11.30 m overall slab width are the scale controls.
+
+## Mahendra Highway and Chisapani Bazar
+
+The walking route continues from the bridge onto about 1.1 km of NH01 on either bank. Select **Chisapani Bazar** or **Bardiya highway** for a shortcut. Walk along the highway and selected connecting streets in the bazar.
+
+The [Department of Roads national highway map](https://dor.gov.np/home/publication/statistics-of-national-highway-snh/force/snh-2-2-21) identifies NH01 and Chisapani Bazar on the Kailali bank. Road centerlines and 694 west-bank building footprints come from [OpenStreetMap contributors](https://www.openstreetmap.org/copyright) under the Open Database License. The extract is bundled in `dist/map/chisapani.json`. The road ends are blended into the modeled bridge abutments, and approach heights come from the terrain. Roofs, façades, awnings, and the bazar sign are approximations inspired by the [Nepal Film Development Board’s Chisapani reference](https://film.gov.np/destination/15).

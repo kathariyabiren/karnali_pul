@@ -2,6 +2,8 @@ import * as T from 'three';
 import {addTerrainDetail,createSkyMaterial} from './landscape.js';
 import {addVegetation} from './vegetation.js';
 import {createBoat} from './boat.js';
+import {buildApproaches} from './approaches.js';
+import {buildChisapani} from './town.js';
 
 const $ = selector => document.querySelector(selector);
 const scene = new T.Scene();
@@ -156,8 +158,8 @@ roadway.onBeforeCompile=shader=>{
   `);
 };
 const slabEdge=deckWidth/2;
-deckStrip(xStart-36,xEnd+36,-trafficRail,0,roadway);
-deckStrip(xStart-36,xEnd+36,0,trafficRail,roadway);
+deckStrip(xStart,xEnd,-trafficRail,0,roadway);
+deckStrip(xStart,xEnd,0,trafficRail,roadway);
 deckStrip(xStart,xEnd,-slabEdge,-trafficRail,concrete);
 deckStrip(xStart,xEnd,trafficRail,slabEdge,concrete);
 deckStrip(xStart,xEnd,-slabEdge,0,concrete,-.225,true);
@@ -365,13 +367,17 @@ async function runWalkthrough(){
   const waterLevel=z=>2-z*.0027;
   const asset=name=>new URL('./terrain/'+name,import.meta.url);
   const textureLoader=new T.TextureLoader();
-  const [heightBytes,satellite,waterMask]=await Promise.all([
+  const [heightBytes,satellite,waterMask,mapData]=await Promise.all([
     fetch(asset('chisapani-elevation.f32')).then(response=>{
       if(!response.ok) throw new Error('Unable to read Chisapani elevation');
       return response.arrayBuffer();
     }),
     textureLoader.loadAsync(asset('chisapani-sentinel.jpg').href),
-    textureLoader.loadAsync(asset('chisapani-water.png').href)
+    textureLoader.loadAsync(asset('chisapani-water.png').href),
+    fetch(new URL('./map/chisapani.json',import.meta.url)).then(response=>{
+      if(!response.ok) throw new Error('Unable to read the Chisapani road and building map');
+      return response.json();
+    })
   ]);
   if(heightBytes.byteLength!==columns*rows*4) throw new Error('Invalid Chisapani elevation grid');
   const heightGrid=new DataView(heightBytes);
@@ -413,6 +419,12 @@ async function runWalkthrough(){
     const roadBlend=atApproach*Math.exp(-((z/13)**4));
     return T.MathUtils.lerp(cleared,grade(x)-.35,roadBlend);
   }
+  const worldToU=(x,z)=>originU+(x*axisEast-z*axisSouth)/pixelMeters;
+  const worldToV=(x,z)=>originV+(x*axisSouth+z*axisEast)/pixelMeters;
+  const baseGround=(x,z)=>ground(worldToU(x,z),worldToV(x,z),x,z);
+  const highways=buildApproaches({data:mapData,scene,start:xStart,end:xEnd,grade,
+    sampleHeight:baseGround,roadTexture:roadway.map});
+
   const geo=new T.PlaneGeometry(1,1,columns-1,rows-1);
   const vertices=geo.attributes.position, uv=geo.attributes.uv;
   for(let row=0;row<rows;row++){
@@ -421,7 +433,11 @@ async function runWalkthrough(){
       const east=(u-originU)*pixelMeters, south=(v-originV)*pixelMeters;
       const x=east*axisEast+south*axisSouth, z=-east*axisSouth+south*axisEast;
       const index=row*columns+col;
-      vertices.setXYZ(index,x,ground(u,v,x,z),z);
+      const base=ground(u,v,x,z);
+      const road=highways.nearest(x,z);
+      const approachGrade=road?Math.min(base,road.y-.34):base;
+      const roadCut=road&&road.distance<38?1-T.MathUtils.smoothstep(road.distance,25,38):0;
+      vertices.setXYZ(index,x,T.MathUtils.lerp(base,approachGrade,roadCut),z);
       uv.setXY(index,u/gridWidth,1-v/gridHeight);
     }
   }
@@ -431,24 +447,31 @@ async function runWalkthrough(){
   terrain.receiveShadow=true;
   scene.add(terrain);
 
-  function sampleVegetationGround(x,z){
-    if(Math.abs(z)<15&&x>xStart-55&&x<xEnd+55) return null;
-    const u=originU+(x*axisEast-z*axisSouth)/pixelMeters;
-    const v=originV+(x*axisSouth+z*axisEast)/pixelMeters;
+  function sampleTerrainMesh(x,z){
+    const u=worldToU(x,z),v=worldToV(x,z);
     const col=(u-.5)/sampleStep,row=(v-.5)/sampleStep;
     if(col<0||row<0||col>=columns-1||row>=rows-1) return null;
-    const index=pixelIndex(u,v);
-    const red=landPixels[index],green=landPixels[index+1],blue=landPixels[index+2];
-    if(green<red+3||green<blue+8||green>135||maskPixels[index]>32) return null;
     const i=Math.floor(col),j=Math.floor(row),fx=col-i,fy=row-j;
     const topLeft=j*columns+i;
     const a=vertices.getY(topLeft),b=vertices.getY(topLeft+columns);
     const d=vertices.getY(topLeft+1),c=vertices.getY(topLeft+columns+1);
-    // Use the terrain triangles, including the diagonal within each raster cell.
     const y=fx+fy<1?a+(d-a)*fx+(b-a)*fy:c+(b-c)*(1-fx)+(d-c)*(1-fy);
-    if(y<waterLevel(z)+5) return null;
     const rise=Math.max(Math.abs(d-a),Math.abs(b-a),Math.abs(c-d),Math.abs(c-b));
-    if(rise>56) return null;
+    return {y,rise,index:pixelIndex(u,v)};
+  }
+  const townContains=buildChisapani({scene,footprints:mapData.buildings,
+    heightAt:(x,z)=>sampleTerrainMesh(x,z)?.y??baseGround(x,z),
+    roadNear:highways.nearest,random});
+  function sampleVegetationGround(x,z){
+    if(Math.abs(z)<15&&x>xStart-55&&x<xEnd+55) return null;
+    const road=highways.nearest(x,z);
+    if((road&&road.distance<road.width+2.3)||townContains(x,z)) return null;
+    const sample=sampleTerrainMesh(x,z);
+    if(!sample) return null;
+    const {y,rise,index}=sample;
+    const red=landPixels[index],green=landPixels[index+1],blue=landPixels[index+2];
+    if(green<red+3||green<blue+8||green>135||maskPixels[index]>32) return null;
+    if(y<waterLevel(z)+5||rise>56) return null;
     return {y,cover:T.MathUtils.clamp((green-red-3)/15,0,1),shrub:rise>28||green-red<7||y<waterLevel(z)+13};
   }
   const updateVegetation=addVegetation({scene,sampleGround:sampleVegetationGround,random});
@@ -673,7 +696,8 @@ async function runWalkthrough(){
     {x:-321,z:0,yaw:-Math.PI/2,pitch:.03},
     {x:-151,z:-4.35,yaw:.66,pitch:-.13},
     {x:-21,z:0,yaw:-Math.PI/2,pitch:.65},
-    {x:171,z:0,yaw:Math.PI/2,pitch:.07}
+    {x:171,z:0,yaw:Math.PI/2,pitch:.07},
+    highways.townStop,highways.eastStop
   ];
   const keys=new Set();
   const movementKeys=['KeyW','KeyA','KeyS','KeyD','ArrowUp','ArrowDown','ArrowLeft','ArrowRight','ShiftLeft','ShiftRight'];
@@ -687,9 +711,26 @@ async function runWalkthrough(){
   const walkView={yaw:0,pitch:0};
   let mode='intro', drag=null, yaw=0, pitch=0, elapsed=0;
   camera.rotation.order='YXZ';
+  function walkingHeight(x,z){
+    if(x>=xStart&&x<=xEnd&&Math.abs(z)<=4.42) return deckSurface(x,z);
+    const road=highways.nearest(x,z);
+    return road?road.y-.015*Math.min(road.distance,road.width):deckSurface(x,z);
+  }
+  function moveWalker(x,z){
+    const road=highways.nearest(x,z);
+    if(x>=xStart&&x<=xEnd&&(!road||Math.abs(z)<road.distance)){
+      viewer.x=x;
+      viewer.z=clamp(z,-4.41,4.41);
+    }else if(road){
+      const edge=road.width+.62;
+      const ratio=Math.min(1,edge/Math.max(.0001,road.distance));
+      viewer.x=T.MathUtils.lerp(road.x,x,ratio);
+      viewer.z=T.MathUtils.lerp(road.z,z,ratio);
+    }
+  }
   function jump(index){
     const stop=stops[index];
-    viewer.set(stop.x,deckSurface(stop.x,stop.z)+1.72,stop.z);
+    viewer.set(stop.x,walkingHeight(stop.x,stop.z)+1.72,stop.z);
     walkView.yaw=stop.yaw;
     walkView.pitch=stop.pitch;
     if(mode==='walk'){
@@ -705,7 +746,7 @@ async function runWalkthrough(){
     }
     if(next==='fly'){
       if(mode==='walk'){
-        flightPosition.set(viewer.x,deckSurface(viewer.x,viewer.z)+42,viewer.z);
+        flightPosition.set(viewer.x,walkingHeight(viewer.x,viewer.z)+42,viewer.z);
         pitch=-.32;
       }else{
         flightPosition.set(-128,deck+128,192);
@@ -878,16 +919,17 @@ async function runWalkthrough(){
       }else{
         const speed=boost?10:3.8;
         const step=dt*speed/Math.max(1,Math.hypot(dx,dz));
-        viewer.x=clamp(viewer.x+dx*step,xStart-11,xEnd+11);
-        viewer.z=clamp(viewer.z+dz*step,-4.41,4.41);
+        moveWalker(viewer.x+dx*step,viewer.z+dz*step);
         camera.position.copy(viewer);
-        camera.position.y=deckSurface(viewer.x,viewer.z)+1.72;
+        camera.position.y=walkingHeight(viewer.x,viewer.z)+1.72;
         if((forward||lateral)&&!motion.matches){
           stride+=dt*speed*3;
           camera.position.y+=Math.sin(stride)*.031;
         }
         const meters=clamp(Math.round(viewer.x-xStart),0,500);
-        $('#distance').textContent=meters+' / 500 m';
+        const approach=viewer.x<xStart||viewer.x>xEnd||Math.abs(viewer.z)>4.42;
+        const road=approach?highways.nearest(viewer.x,viewer.z):null;
+        $('#distance').textContent=road?.area??(meters+' / 500 m');
         $('#position').style.left=(meters/5)+'%';
       }
       camera.rotation.set(pitch,yaw,0);
@@ -904,7 +946,12 @@ async function runWalkthrough(){
       sun.shadow.camera.updateProjectionMatrix();
       shadowWidth=width;
     }
-    shadowCenter.set(mode==='walk'?Math.round(viewer.x/5)*5:-75,deck,0);
+    if(mode==='walk'){
+      shadowCenter.set(Math.round(viewer.x/5)*5,walkingHeight(viewer.x,viewer.z),
+        Math.round(viewer.z/5)*5);
+    }else{
+      shadowCenter.set(-75,deck,0);
+    }
     sun.target.position.copy(shadowCenter);
     sun.position.copy(shadowCenter).addScaledVector(sunDirection,260);
     updateVegetation(camera.position);

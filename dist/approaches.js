@@ -1,0 +1,176 @@
+import * as T from 'three';
+
+const cell=48;
+const clamp=T.MathUtils.clamp;
+
+function makePath(points,{sampleHeight,joinHeight,width,area}){
+  const curve=new T.CatmullRomCurve3(points.map(([x,z])=>new T.Vector3(x,0,z)));
+  const raw=curve.getSpacedPoints(Math.ceil(curve.getLength()/3.4));
+  const heights=raw.map(p=>sampleHeight(p.x,p.z));
+  let distance=0;
+  return raw.map((p,index)=>{
+    if(index>0) distance+=p.distanceTo(raw[index-1]);
+    const start=Math.max(0,index-4), end=Math.min(raw.length,index+5);
+    const terrain=heights.slice(start,end).reduce((total,y)=>total+y,0)/(end-start);
+    const y=joinHeight===undefined?terrain+.20:
+      T.MathUtils.lerp(joinHeight,terrain+.26,T.MathUtils.smoothstep(distance,0,75));
+    const tangent=raw[Math.min(index+1,raw.length-1)].clone().sub(raw[Math.max(0,index-1)]).normalize();
+    return {x:p.x,z:p.z,y,distance,nx:-tangent.z,nz:tangent.x,width,area};
+  });
+}
+
+function addRibbon(paths,surface,scene,inner,outer,lift=0){
+  const vertices=[],uv=[],indices=[];
+  for(const path of paths){
+    const offset=vertices.length;
+    for(const p of path){
+      for(const side of [inner,outer]){
+        vertices.push(p.x+p.nx*side,p.y-.015*Math.min(Math.abs(side),p.width)+lift,p.z+p.nz*side);
+        uv.push(p.distance/13,(side+5)/10);
+      }
+      if(vertices.length>offset+6){
+        const i=vertices.length/3-4;
+        indices.push(i,i+1,i+2,i+1,i+3,i+2);
+      }
+    }
+  }
+  const geometry=new T.BufferGeometry();
+  geometry.setAttribute('position',new T.Float32BufferAttribute(vertices,3));
+  geometry.setAttribute('uv',new T.Float32BufferAttribute(uv,2));
+  geometry.setIndex(indices);
+  geometry.computeVertexNormals();
+  const mesh=new T.Mesh(geometry,surface);
+  mesh.receiveShadow=true;
+  scene.add(mesh);
+}
+
+export function buildApproaches({data,scene,start,end,grade,sampleHeight,roadTexture}){
+  const westPoints=[[start,0],[start-15,0],...data.west.slice(1)];
+  const eastPoints=[[end,0],[end+16,0],...data.east.slice(1).map(([x,z],i)=>
+    [x,z*T.MathUtils.smoothstep(i,0,4)])];
+  const west=makePath(westPoints,{sampleHeight,joinHeight:grade(start),width:3.65,area:'Chisapani Bazar'});
+  const east=makePath(eastPoints,{sampleHeight,joinHeight:grade(end),width:3.65,area:'Bardiya approach'});
+  const sideStreets=data.streets.map(points=>makePath(points,{
+    sampleHeight,width:2.15,area:'Chisapani Bazar'
+  }));
+  const paths=[west,east,...sideStreets];
+  const index=new Map();
+  for(const path of paths){
+    for(let i=1;i<path.length;i++){
+      const a=path[i-1],b=path[i];
+      const minX=Math.floor((Math.min(a.x,b.x)-38)/cell), maxX=Math.floor((Math.max(a.x,b.x)+38)/cell);
+      const minZ=Math.floor((Math.min(a.z,b.z)-38)/cell), maxZ=Math.floor((Math.max(a.z,b.z)+38)/cell);
+      const dx=b.x-a.x,dz=b.z-a.z;
+      const lengthSq=dx*dx+dz*dz;
+      if(lengthSq<.0001) continue;
+      const segment={a,b,dx,dz,lengthSq};
+      for(let x=minX;x<=maxX;x++){
+        for(let z=minZ;z<=maxZ;z++){
+          const key=x+','+z;
+          if(!index.has(key)) index.set(key,[]);
+          index.get(key).push(segment);
+        }
+      }
+    }
+  }
+
+  function nearest(x,z){
+    const entries=index.get(Math.floor(x/cell)+','+Math.floor(z/cell));
+    if(!entries) return null;
+    let bestSq=Infinity, closest=null;
+    for(const entry of entries){
+      const {a,dx,dz,lengthSq}=entry;
+      const t=clamp(((x-a.x)*dx+(z-a.z)*dz)/lengthSq,0,1);
+      const px=a.x+dx*t,pz=a.z+dz*t;
+      const distanceSq=(x-px)**2+(z-pz)**2;
+      if(distanceSq<bestSq){
+        bestSq=distanceSq;
+        closest={entry,t,x:px,z:pz};
+      }
+    }
+    const {entry,t}=closest;
+    const {a,b}=entry;
+    return {x:closest.x,z:closest.z,distance:Math.sqrt(bestSq),
+      y:T.MathUtils.lerp(a.y,b.y,t),width:a.width,area:a.area};
+  }
+
+  const asphalt=roadTexture.clone();
+  asphalt.repeat.set(1,1);
+  asphalt.needsUpdate=true;
+  const paved=new T.MeshStandardMaterial({map:asphalt,color:0xffffff,roughness:1,side:T.DoubleSide});
+  const shoulder=new T.MeshStandardMaterial({color:0x84765b,roughness:1,side:T.DoubleSide});
+  const street=new T.MeshStandardMaterial({map:asphalt,color:0xc9b3a0,roughness:1,side:T.DoubleSide});
+  const marking=new T.MeshStandardMaterial({color:0xc7c5b2,roughness:1,side:T.DoubleSide});
+  const edgePaint=new T.MeshStandardMaterial({color:0xd6a737,roughness:1,side:T.DoubleSide});
+  function dashes(path,period){
+    const result=[];
+    let segment=1;
+    function sample(station){
+      while(path[segment].distance<station) segment++;
+      const a=path[segment-1],b=path[segment];
+      const fraction=(station-a.distance)/(b.distance-a.distance);
+      return {...a,
+        x:T.MathUtils.lerp(a.x,b.x,fraction), z:T.MathUtils.lerp(a.z,b.z,fraction),
+        y:T.MathUtils.lerp(a.y,b.y,fraction), distance:station
+      };
+    }
+    for(let station=0;station+2<=path.at(-1).distance;station+=period){
+      result.push([sample(station),sample(station+2)]);
+    }
+    return result;
+  }
+  for(const path of paths){
+    const width=path[0].width,main=width>3;
+    addRibbon([path],shoulder,scene,-width-.58,width+.58,-.026);
+    addRibbon([path],main?paved:street,scene,-width,0);
+    addRibbon([path],main?paved:street,scene,0,width);
+    if(main){
+      addRibbon(dashes(path,9),marking,scene,-.05,.05,.009);
+      const edges=dashes(path,4);
+      addRibbon(edges,edgePaint,scene,-width+.13,-width+.23,.008);
+      addRibbon(edges,edgePaint,scene,width-.23,width-.13,.008);
+    }
+  }
+
+  const signPoint=west.find(p=>p.distance>=105);
+  const board=document.createElement('canvas');
+  board.width=768;
+  board.height=256;
+  const ctx=board.getContext('2d');
+  ctx.fillStyle='#e4e9d7';
+  ctx.fillRect(0,0,768,256);
+  ctx.fillStyle='#184d3f';
+  ctx.fillRect(10,10,748,236);
+  ctx.textAlign='center';
+  ctx.fillStyle='#f2f4ec';
+  ctx.font='bold 88px sans-serif';
+  ctx.fillText('चिसापानी बजार',384,113);
+  ctx.font='bold 57px sans-serif';
+  ctx.fillText('CHISAPANI BAZAR',384,199);
+  const lettering=new T.CanvasTexture(board);
+  lettering.colorSpace=T.SRGBColorSpace;
+  const sign=new T.Group();
+  const face=new T.Mesh(new T.PlaneGeometry(3.2,1.07),
+    new T.MeshStandardMaterial({map:lettering,roughness:.93}));
+  face.position.set(0,2.35,.045);
+  sign.add(face);
+  const pole=new T.MeshStandardMaterial({color:0x888b79,roughness:.9});
+  const back=new T.Mesh(new T.BoxGeometry(3.2,1.07,.07),pole);
+  back.position.y=2.35;
+  sign.add(back);
+  for(const x of [-1.13,1.13]){
+    const post=new T.Mesh(new T.BoxGeometry(.09,2.45,.09),pole);
+    post.position.set(x,1.09,0);
+    sign.add(post);
+  }
+  sign.position.set(signPoint.x+signPoint.nx*5.7,signPoint.y-.29,signPoint.z+signPoint.nz*5.7);
+  sign.rotation.y=Math.atan2(-signPoint.nz,signPoint.nx);
+  scene.add(sign);
+
+  function spot(path,metres){
+    const index=path.findIndex(p=>p.distance>=metres);
+    const p=path[index],n=path[index+1];
+    return {x:p.x,z:p.z,yaw:Math.atan2(p.x-n.x,p.z-n.z),pitch:.03};
+  }
+  return {nearest,townStop:spot(west,145),eastStop:spot(east,228)};
+}
