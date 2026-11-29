@@ -121,7 +121,7 @@ export async function buildApproaches({data,scene,start,end,grade,sampleHeight,r
         for(const direction of [-1,1]){
           let end=i+direction;
           if(end<0||end>=path.length) continue;
-          const reach=pathIndex<2?6.3:5.4;
+          const reach=pathIndex<2?8:7;
           while(path[end+direction]&&Math.abs(path[end].distance-origin.distance)<reach) end+=direction;
           const row=path[end];
           for(const side of [-1,1]){
@@ -132,6 +132,8 @@ export async function buildApproaches({data,scene,start,end,grade,sampleHeight,r
       apron=convexOutline(corners);
     }
     junctions.push({x:first.x,z:first.z,y,onHighway,apron});
+    // Flatten through the apron ends, then give the narrower street room
+    // to climb back to its own grade without a steep lip at the highway.
     for(const entry of shared) joins[entry.pathIndex].push({index:entry.i,y,onHighway});
   }
   paths.forEach((path,pathIndex)=>{
@@ -139,7 +141,9 @@ export async function buildApproaches({data,scene,start,end,grade,sampleHeight,r
       let strongest=0, target=point.y;
       for(const join of joins[pathIndex]){
         const distance=Math.abs(path[join.index].distance-point.distance);
-        const strength=1-T.MathUtils.smoothstep(distance,join.onHighway?5:2.6,join.onHighway?19:11);
+        const highway=join.onHighway;
+        const strength=1-T.MathUtils.smoothstep(distance,highway?11:2.6,
+          highway?(pathIndex<2?24:34):11);
         if(strength>strongest){
           strongest=strength;
           target=join.y-(join.onHighway&&pathIndex>=2?.007:0);
@@ -172,13 +176,15 @@ export async function buildApproaches({data,scene,start,end,grade,sampleHeight,r
   function nearest(x,z){
     const entries=index.get(Math.floor(x/cell)+','+Math.floor(z/cell));
     if(!entries) return null;
-    let bestSq=Infinity, closest=null;
+    let bestSq=Infinity, closest=null, onPavement=false;
     for(const entry of entries){
       const {a,dx,dz,lengthSq}=entry;
       const t=clamp(((x-a.x)*dx+(z-a.z)*dz)/lengthSq,0,1);
       const px=a.x+dx*t,pz=a.z+dz*t;
       const distanceSq=(x-px)**2+(z-pz)**2;
-      if(distanceSq<bestSq){
+      const coversPoint=distanceSq<=a.width*a.width;
+      if((coversPoint&&!onPavement)||(coversPoint===onPavement&&distanceSq<bestSq)){
+        onPavement=coversPoint;
         bestSq=distanceSq;
         closest={entry,t,x:px,z:pz};
       }
@@ -230,11 +236,11 @@ export async function buildApproaches({data,scene,start,end,grade,sampleHeight,r
     addRibbon([path],paved,scene,0,width);
     if(main){
       const center=dashes(path,9).filter(([p])=>!junctions.some(j=>
-        j.apron&&Math.hypot(p.x-j.x,p.z-j.z)<7.3
+        j.apron&&Math.hypot(p.x-j.x,p.z-j.z)<10.5
       ));
       addRibbon(center,marking,scene,-.05,.05,.009);
       const edges=dashes(path,4).filter(([p])=>!junctions.some(j=>
-        j.onHighway&&Math.hypot(p.x-j.x,p.z-j.z)<6.5
+        j.onHighway&&Math.hypot(p.x-j.x,p.z-j.z)<10
       ));
       addRibbon(edges,edgePaint,scene,-width+.13,-width+.23,.008);
       addRibbon(edges,edgePaint,scene,width-.23,width-.13,.008);
@@ -308,13 +314,15 @@ export async function buildApproaches({data,scene,start,end,grade,sampleHeight,r
           const edgeX=p.x+p.nx*edge*side, edgeZ=p.z+p.nz*edge*side;
           const rise=Math.max(0,roadY-heightAt(edgeX,edgeZ));
           const reach=(2.4+Math.min(rise*2.8,11))*atAbutment;
-          for(const fraction of [0,.18,.46,.75,1]){
+          for(const fraction of [0,.10,.22,.38,.58,.78,1]){
             const offset=(edge+reach*fraction)*side;
             const x=p.x+p.nx*offset,z=p.z+p.nz*offset;
             const terrainY=heightAt(x,z);
             // Blend outward to the actual rendered triangles. Keep junction
             // pavement above any bank introduced by a neighbouring road.
             let y=T.MathUtils.lerp(roadY-.012,terrainY-.035,fraction);
+            const apronY=junctionHeight(x,z);
+            if(apronY!==null) y=Math.min(y,apronY-.07);
             const road=nearest(x,z);
             if(road&&road.distance<road.width){
               y=Math.min(y,road.y-.015*road.distance-.012);
@@ -322,9 +330,9 @@ export async function buildApproaches({data,scene,start,end,grade,sampleHeight,r
             positions.push(x,y,z);
           }
           if(index===0) continue;
-          const row=first+(index-1)*5;
-          for(let col=0;col<4;col++){
-            const a=row+col,b=a+1,c=a+5,d=b+5;
+          const row=first+(index-1)*7;
+          for(let col=0;col<6;col++){
+            const a=row+col,b=a+1,c=a+7,d=b+7;
             if(side>0) indices.push(a,b,c,b,d,c);
             else indices.push(a,c,b,b,c,d);
           }
@@ -362,10 +370,42 @@ export async function buildApproaches({data,scene,start,end,grade,sampleHeight,r
   function junctionHeight(x,z){
     const point={x,z};
     for(const {x:cx,z:cz,y,apron} of junctions){
-      if(!apron||(x-cx)**2+(z-cz)**2>12**2) continue;
+      if(!apron||(x-cx)**2+(z-cz)**2>16**2) continue;
       if(apron.every((a,i)=>cross(a,apron[(i+1)%apron.length],point)>=-1e-5)) return y+.018;
     }
     return null;
   }
-  return {nearest,addRoadsideGround,junctionGrade,junctionHeight,townStop:spot(west,89),eastStop:spot(east,228)};
+  function clearJunctionTerrain(lowerTerrain){
+    for(const {x,z,apron} of junctions){
+      if(!apron) continue;
+      for(let dx=-15;dx<=15;dx++){
+        for(let dz=-15;dz<=15;dz++){
+          const px=x+dx,pz=z+dz;
+          const height=junctionHeight(px,pz);
+          if(height!==null) lowerTerrain(px,pz,height);
+        }
+      }
+    }
+    paths.forEach((path,pathIndex)=>{
+      const approaches=joins[pathIndex].filter(join=>join.onHighway);
+      if(!approaches.length) return;
+      for(let i=1;i<path.length;i++){
+        const a=path[i-1],b=path[i];
+        if(!approaches.some(join=>Math.abs(path[join.index].distance-a.distance)<35)) continue;
+        const steps=Math.max(1,Math.ceil(b.distance-a.distance));
+        const across=Math.ceil(a.width*2);
+        for(let j=0;j<=steps;j++){
+          const t=j/steps;
+          for(let k=0;k<=across;k++){
+            const offset=T.MathUtils.lerp(-a.width,a.width,k/across);
+            const x=T.MathUtils.lerp(a.x+a.nx*offset,b.x+b.nx*offset,t);
+            const z=T.MathUtils.lerp(a.z+a.nz*offset,b.z+b.nz*offset,t);
+            const y=T.MathUtils.lerp(a.y,b.y,t)-.015*Math.abs(offset);
+            lowerTerrain(x,z,y);
+          }
+        }
+      }
+    });
+  }
+  return {nearest,addRoadsideGround,junctionGrade,junctionHeight,clearJunctionTerrain,townStop:spot(west,89),eastStop:spot(east,228)};
 }

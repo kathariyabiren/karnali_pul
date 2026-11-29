@@ -432,16 +432,25 @@ async function runWalkthrough(){
       uv.setXY(index,u/gridWidth,1-v/gridHeight);
     }
   }
-  function sampleTerrainMesh(x,z){
+  function terrainTriangle(x,z){
     const u=worldToU(x,z),v=worldToV(x,z);
     const col=(u-.5)/sampleStep,row=(v-.5)/sampleStep;
     if(col<0||row<0||col>=columns-1||row>=rows-1) return null;
     const i=Math.floor(col),j=Math.floor(row),fx=col-i,fy=row-j;
     const topLeft=j*columns+i;
-    const a=vertices.getY(topLeft),b=vertices.getY(topLeft+columns);
-    const d=vertices.getY(topLeft+1),c=vertices.getY(topLeft+columns+1);
-    const y=fx+fy<1?a+(d-a)*fx+(b-a)*fy:c+(b-c)*(1-fx)+(d-c)*(1-fy);
-    const rise=Math.max(Math.abs(d-a),Math.abs(b-a),Math.abs(c-d),Math.abs(c-b));
+    const a=topLeft,b=topLeft+columns,d=topLeft+1,c=b+1;
+    return fx+fy<1
+      ? {indices:[a,d,b],weights:[1-fx-fy,fx,fy],cell:[a,b,c,d],u,v}
+      : {indices:[c,b,d],weights:[fx+fy-1,1-fx,1-fy],cell:[a,b,c,d],u,v};
+  }
+  function sampleTerrainMesh(x,z){
+    const triangle=terrainTriangle(x,z);
+    if(!triangle) return null;
+    const {indices,weights,cell:[a,b,c,d],u,v}=triangle;
+    const heights=indices.map(index=>vertices.getY(index));
+    const y=heights.reduce((sum,height,i)=>sum+height*weights[i],0);
+    const ya=vertices.getY(a),yb=vertices.getY(b),yc=vertices.getY(c),yd=vertices.getY(d);
+    const rise=Math.max(Math.abs(yd-ya),Math.abs(yb-ya),Math.abs(yc-yb),Math.abs(yc-yd));
     return {y,rise,index:pixelIndex(u,v)};
   }
   const meshHeight=(x,z)=>sampleTerrainMesh(x,z)?.y??baseGround(x,z);
@@ -457,6 +466,17 @@ async function runWalkthrough(){
     const cut=1-T.MathUtils.smoothstep(road.distance,22,34);
     vertices.setY(i,T.MathUtils.lerp(y,Math.min(y,road.y-.24),cut));
   }
+  // A road can cross the middle of a coarse terrain triangle even when
+  // none of that triangle's vertices fall inside the road corridor.
+  highways.clearJunctionTerrain((x,z,surfaceY)=>{
+    const triangle=terrainTriangle(x,z);
+    if(!triangle) return;
+    const {indices,weights}=triangle;
+    const y=indices.reduce((sum,index,i)=>sum+vertices.getY(index)*weights[i],0);
+    const cut=y-surfaceY+.18;
+    if(cut<=0) return;
+    for(const index of indices) vertices.setY(index,vertices.getY(index)-cut);
+  });
   geo.computeVertexNormals();
   const terrain=new T.Mesh(geo,material(0xffffff,{map:satellite,roughness:1}));
   addTerrainDetail(terrain.material);
