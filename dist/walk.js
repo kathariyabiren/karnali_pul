@@ -1,4 +1,5 @@
 import * as T from 'three';
+import {addTerrainDetail,createSkyMaterial} from './landscape.js';
 
 const $ = selector => document.querySelector(selector);
 const scene = new T.Scene();
@@ -25,24 +26,7 @@ sun.shadow.normalBias=.06;
 scene.add(sun.target);
 scene.add(sun, new T.HemisphereLight(0xc5dcf6, 0x82755c, 1.36));
 
-const sky = new T.Mesh(new T.SphereGeometry(10500,40,24),new T.ShaderMaterial({
-  side:T.BackSide, depthWrite:false,
-  uniforms:{sun:{value:sunDirection}},
-  vertexShader:`varying vec3 ray;
-    void main(){ray=position;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}`,
-  fragmentShader:`varying vec3 ray;uniform vec3 sun;
-    void main(){
-      vec3 d=normalize(ray);
-      vec3 color=mix(vec3(.62,.73,.81),vec3(.18,.38,.64),pow(max(d.y,0.),.65));
-      float glow=max(dot(d,sun),0.);
-      color+=vec3(.53,.32,.12)*pow(glow,18.);
-      color+=vec3(2.,1.6,1.)*smoothstep(.9992,.9997,glow);
-      float clouds=sin(d.x*20.+d.z*7.)*sin(d.z*28.-d.y*17.)+.42*sin(d.x*47.+d.z*52.);
-      color=mix(color,vec3(.82,.87,.83),smoothstep(.68,1.15,clouds)*smoothstep(.07,.23,d.y)*.18);
-      gl_FragColor=vec4(color,1.);
-      #include <colorspace_fragment>
-    }`
-}));
+const sky = new T.Mesh(new T.SphereGeometry(10500,40,24),createSkyMaterial(sunDirection));
 scene.add(sky);
 
 let seed=4145;
@@ -408,6 +392,7 @@ async function runWalkthrough(){
   }
   geo.computeVertexNormals();
   const terrain=new T.Mesh(geo,material(0xffffff,{map:satellite,roughness:1}));
+  addTerrainDetail(terrain.material);
   terrain.receiveShadow=true;
   scene.add(terrain);
 
@@ -424,7 +409,11 @@ async function runWalkthrough(){
     const y=ground(u,v,x,z);
     if(green<red+7||green<blue+12||green>118||maskPixels[index]>40||y<waterLevel(z)+6) continue;
     const size=1.2+random()*3.0;
-    piece(crown,leaves[i%leaves.length],x,y+size*.60,z,size,size*1.08,size*.86);
+    const foliage=leaves[i%leaves.length];
+    piece(crown,foliage,x,y+size*.58,z,size,size*.94,size*.83);
+    if(i%3===0){
+      piece(crown,foliage,x+size*.47,y+size*.41,z-size*.26,size*.65,size*.72,size*.67);
+    }
   }
   for(const [surface,shapes] of batches){
     for(const [shape,matrices] of shapes){
@@ -525,8 +514,12 @@ async function runWalkthrough(){
 
   const previousReflectionPosition=new T.Vector3(Infinity,Infinity,Infinity);
   const previousReflectionRotation=new T.Quaternion();
+  let previousReflectionTime=-Infinity;
   function renderReflection(){
-    if(previousReflectionPosition.equals(camera.position)&&previousReflectionRotation.equals(camera.quaternion)) return;
+    const cloudTime=sky.material.uniforms.time.value;
+    if(cloudTime-previousReflectionTime<.28&&previousReflectionPosition.equals(camera.position)
+      &&previousReflectionRotation.equals(camera.quaternion)) return;
+    previousReflectionTime=cloudTime;
     previousReflectionPosition.copy(camera.position);
     previousReflectionRotation.copy(camera.quaternion);
     const distance=riverPlane.distanceToPoint(camera.position);
@@ -710,6 +703,7 @@ async function runWalkthrough(){
     const dt=Math.min(.05,(now-last)/1000);
     last=now;
     if(!motion.matches) elapsed+=dt;
+    sky.material.uniforms.time.value=elapsed;
     river.material.uniforms.time.value=elapsed;
     if(mode!=='intro'){
       const forward=held('KeyW','ArrowUp')-held('KeyS','ArrowDown');
