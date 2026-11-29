@@ -103,22 +103,19 @@ export function addTerrainDetail(surface){
 
       float crownRelief(vec2 p){
         vec2 cell=floor(p), local=fract(p);
-        float nearest=4.;
-        float crownSize=.46;
+        float canopy=0.;
         for(int y=-1;y<=1;y++){
           for(int x=-1;x<=1;x++){
             vec2 neighbour=vec2(float(x),float(y));
             vec2 id=cell+neighbour;
             vec2 center=.18+.64*vec2(hashCell(id),hashCell(id+47.));
             vec2 delta=local-neighbour-center;
-            float distanceSq=dot(delta,delta);
-            if(distanceSq<nearest){
-              nearest=distanceSq;
-              crownSize=mix(.29,.55,hashCell(id+19.));
-            }
+            float radiusSq=mix(.29,.55,hashCell(id+19.));
+            float crown=1.-smoothstep(.015,radiusSq,dot(delta,delta));
+            canopy=1.-(1.-canopy)*(1.-crown);
           }
         }
-        return 1.-smoothstep(.015,crownSize,nearest);
+        return canopy;
       }
 
       vec3 reliefNormal(vec3 position,vec3 baseNormal,float height){
@@ -164,7 +161,7 @@ export function addTerrainDetail(surface){
       bareLight+=rock*(exposedLayers-.50)*.32;
 
       // Heights are in metres. The broad terrain continues to come from the DEM.
-      float forestHeight=(foliage-.5)*(.39+groves*.20)*crownFade
+      float forestHeight=(foliage-.5)*(.22+groves*.16)*crownFade
         +(needles-.5)*.07*fineFade;
       float openHeight=(chips-.5)*.09*crownFade+(scree-.23)*.075*fineFade
         +rock*(exposedLayers-.5)*.28*crownFade;

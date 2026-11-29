@@ -1,5 +1,6 @@
 import * as T from 'three';
 import {addTerrainDetail,createSkyMaterial} from './landscape.js';
+import {addVegetation} from './vegetation.js';
 
 const $ = selector => document.querySelector(selector);
 const scene = new T.Scene();
@@ -396,34 +397,27 @@ async function runWalkthrough(){
   terrain.receiveShadow=true;
   scene.add(terrain);
 
-  // Add canopy depth near the crossing using vegetation pixels in the mosaic.
-  const crown=new T.IcosahedronGeometry(1,0);
-  const leaves=[0x293e22,0x344b2c,0x45572c,0x52603a].map(color=>material(color,{flatShading:true}));
-  for(let i=0;i<22000;i++){
-    const x=(random()-.5)*2500, z=(random()-.5)*2900;
-    if(Math.abs(z)<13&&x>xStart-40&&x<xEnd+40) continue;
+  function sampleVegetationGround(x,z){
+    if(Math.abs(z)<15&&x>xStart-55&&x<xEnd+55) return null;
     const u=originU+(x*axisEast-z*axisSouth)/pixelMeters;
     const v=originV+(x*axisSouth+z*axisEast)/pixelMeters;
+    const col=(u-.5)/sampleStep,row=(v-.5)/sampleStep;
+    if(col<0||row<0||col>=columns-1||row>=rows-1) return null;
     const index=pixelIndex(u,v);
-    const red=landPixels[index], green=landPixels[index+1], blue=landPixels[index+2];
-    const y=ground(u,v,x,z);
-    if(green<red+7||green<blue+12||green>118||maskPixels[index]>40||y<waterLevel(z)+6) continue;
-    const size=1.2+random()*3.0;
-    const foliage=leaves[i%leaves.length];
-    piece(crown,foliage,x,y+size*.58,z,size,size*.94,size*.83);
-    if(i%3===0){
-      piece(crown,foliage,x+size*.47,y+size*.41,z-size*.26,size*.65,size*.72,size*.67);
-    }
+    const red=landPixels[index],green=landPixels[index+1],blue=landPixels[index+2];
+    if(green<red+3||green<blue+8||green>135||maskPixels[index]>32) return null;
+    const i=Math.floor(col),j=Math.floor(row),fx=col-i,fy=row-j;
+    const topLeft=j*columns+i;
+    const a=vertices.getY(topLeft),b=vertices.getY(topLeft+columns);
+    const d=vertices.getY(topLeft+1),c=vertices.getY(topLeft+columns+1);
+    // Use the terrain triangles, including the diagonal within each raster cell.
+    const y=fx+fy<1?a+(d-a)*fx+(b-a)*fy:c+(b-c)*(1-fx)+(d-c)*(1-fy);
+    if(y<waterLevel(z)+5) return null;
+    const rise=Math.max(Math.abs(d-a),Math.abs(b-a),Math.abs(c-d),Math.abs(c-b));
+    if(rise>56) return null;
+    return {y,cover:T.MathUtils.clamp((green-red-3)/15,0,1),shrub:rise>28||green-red<7||y<waterLevel(z)+13};
   }
-  for(const [surface,shapes] of batches){
-    for(const [shape,matrices] of shapes){
-      const mesh=new T.InstancedMesh(shape,surface,matrices.length);
-      matrices.forEach((matrix,index)=>mesh.setMatrixAt(index,matrix));
-      mesh.castShadow=surface===steel||surface===stay||surface===rail||surface===concrete;
-      mesh.receiveShadow=mesh.castShadow;
-      scene.add(mesh);
-    }
-  }
+  const updateVegetation=addVegetation({scene,sampleGround:sampleVegetationGround,random});
 
   const reflectionTarget=new T.WebGLRenderTarget(1,1,{
     type:renderer.extensions.has('EXT_color_buffer_float')?T.HalfFloatType:T.UnsignedByteType
@@ -760,6 +754,7 @@ async function runWalkthrough(){
     shadowCenter.set(mode==='walk'?Math.round(viewer.x/5)*5:-75,deck,0);
     sun.target.position.copy(shadowCenter);
     sun.position.copy(shadowCenter).addScaledVector(sunDirection,260);
+    updateVegetation(camera.position);
     renderReflection();
     sky.position.copy(camera.position);
     renderer.render(scene,camera);
