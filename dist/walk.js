@@ -420,9 +420,6 @@ async function runWalkthrough(){
   const worldToU=(x,z)=>originU+(x*axisEast-z*axisSouth)/pixelMeters;
   const worldToV=(x,z)=>originV+(x*axisSouth+z*axisEast)/pixelMeters;
   const baseGround=(x,z)=>ground(worldToU(x,z),worldToV(x,z),x,z);
-  const highways=await buildApproaches({data:mapData,scene,start:xStart,end:xEnd,grade,halfRoadWidth:trafficRail,
-    sampleHeight:baseGround,roadTexture:roadway.map});
-
   const geo=new T.PlaneGeometry(1,1,columns-1,rows-1);
   const vertices=geo.attributes.position, uv=geo.attributes.uv;
   for(let row=0;row<rows;row++){
@@ -431,20 +428,10 @@ async function runWalkthrough(){
       const east=(u-originU)*pixelMeters, south=(v-originV)*pixelMeters;
       const x=east*axisEast+south*axisSouth, z=-east*axisSouth+south*axisEast;
       const index=row*columns+col;
-      const base=ground(u,v,x,z);
-      const road=highways.nearest(x,z);
-      const approachGrade=road?Math.min(base,road.y-.34):base;
-      const roadCut=road&&road.distance<38?1-T.MathUtils.smoothstep(road.distance,25,38):0;
-      vertices.setXYZ(index,x,T.MathUtils.lerp(base,approachGrade,roadCut),z);
+      vertices.setXYZ(index,x,ground(u,v,x,z),z);
       uv.setXY(index,u/gridWidth,1-v/gridHeight);
     }
   }
-  geo.computeVertexNormals();
-  const terrain=new T.Mesh(geo,material(0xffffff,{map:satellite,roughness:1}));
-  addTerrainDetail(terrain.material);
-  terrain.receiveShadow=true;
-  scene.add(terrain);
-
   function sampleTerrainMesh(x,z){
     const u=worldToU(x,z),v=worldToV(x,z);
     const col=(u-.5)/sampleStep,row=(v-.5)/sampleStep;
@@ -457,8 +444,27 @@ async function runWalkthrough(){
     const rise=Math.max(Math.abs(d-a),Math.abs(b-a),Math.abs(c-d),Math.abs(c-b));
     return {y,rise,index:pixelIndex(u,v)};
   }
+  const meshHeight=(x,z)=>sampleTerrainMesh(x,z)?.y??baseGround(x,z);
+  const highways=await buildApproaches({data:mapData,scene,start:xStart,end:xEnd,grade,
+    halfRoadWidth:trafficRail,sampleHeight:meshHeight,roadTexture:roadway.map});
+  for(let i=0;i<vertices.count;i++){
+    const road=highways.nearest(vertices.getX(i),vertices.getZ(i));
+    if(!road||road.distance>=34) continue;
+    const y=vertices.getY(i);
+    const cut=1-T.MathUtils.smoothstep(road.distance,22,34);
+    vertices.setY(i,T.MathUtils.lerp(y,Math.min(y,road.y-.24),cut));
+  }
+  geo.computeVertexNormals();
+  const terrain=new T.Mesh(geo,material(0xffffff,{map:satellite,roughness:1}));
+  addTerrainDetail(terrain.material);
+  terrain.receiveShadow=true;
+  scene.add(terrain);
+  highways.addRoadsideGround({heightAt:meshHeight,surface:terrain.material,
+    setTerrainUV:(buffer,index,x,z)=>buffer.setXY(index,worldToU(x,z)/gridWidth,1-worldToV(x,z)/gridHeight)
+  });
+
   const townContains=buildChisapani({scene,footprints:mapData.buildings,
-    heightAt:(x,z)=>sampleTerrainMesh(x,z)?.y??baseGround(x,z),
+    heightAt:meshHeight,
     roadNear:highways.nearest,random});
   function sampleVegetationGround(x,z){
     if(Math.abs(z)<15&&x>xStart-55&&x<xEnd+55) return null;

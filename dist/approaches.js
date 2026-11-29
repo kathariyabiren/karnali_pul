@@ -17,10 +17,10 @@ function makePath(points,{sampleHeight,joinHeight,width,area}){
   let distance=0;
   return raw.map((p,index)=>{
     if(index>0) distance+=p.distanceTo(raw[index-1]);
-    const start=Math.max(0,index-4), end=Math.min(raw.length,index+5);
+    const start=Math.max(0,index-2), end=Math.min(raw.length,index+3);
     const terrain=heights.slice(start,end).reduce((total,y)=>total+y,0)/(end-start);
-    const y=joinHeight===undefined?terrain+.20:
-      T.MathUtils.lerp(joinHeight,terrain+.26,T.MathUtils.smoothstep(distance,0,75));
+    const y=joinHeight===undefined?terrain+.08:
+      T.MathUtils.lerp(joinHeight,terrain+.12,T.MathUtils.smoothstep(distance,0,75));
     const tangent=raw[Math.min(index+1,raw.length-1)].clone().sub(raw[Math.max(0,index-1)]).normalize();
     return {x:p.x,z:p.z,y,distance,nx:-tangent.z,nz:tangent.x,width,area};
   });
@@ -208,10 +208,60 @@ export async function buildApproaches({data,scene,start,end,grade,sampleHeight,r
   addBoard(west,12,bridgeSign);
   addBoard(east,12,bridgeSign);
 
+  function addRoadsideGround({heightAt,surface,setTerrainUV}){
+    const positions=[],indices=[];
+    for(const path of paths){
+      for(const side of [-1,1]){
+        const first=positions.length/3;
+        for(let index=0;index<path.length;index++){
+          const p=path[index];
+          const atAbutment=(path===west||path===east)
+            ? T.MathUtils.smoothstep(p.distance,0,13) : 1;
+          const edge=p.width;
+          const roadY=p.y-.015*edge;
+          const edgeX=p.x+p.nx*edge*side, edgeZ=p.z+p.nz*edge*side;
+          const rise=Math.max(0,roadY-heightAt(edgeX,edgeZ));
+          const reach=(2.4+Math.min(rise*2.8,11))*atAbutment;
+          for(const fraction of [0,.18,.46,.75,1]){
+            const offset=(edge+reach*fraction)*side;
+            const x=p.x+p.nx*offset,z=p.z+p.nz*offset;
+            const terrainY=heightAt(x,z);
+            // Blend outward to the actual rendered triangles. Keep junction
+            // pavement above any bank introduced by a neighbouring road.
+            let y=T.MathUtils.lerp(roadY-.012,terrainY-.035,fraction);
+            const road=nearest(x,z);
+            if(road&&road.distance<road.width){
+              y=Math.min(y,road.y-.015*road.distance-.012);
+            }
+            positions.push(x,y,z);
+          }
+          if(index===0) continue;
+          const row=first+(index-1)*5;
+          for(let col=0;col<4;col++){
+            const a=row+col,b=a+1,c=a+5,d=b+5;
+            if(side>0) indices.push(a,b,c,b,d,c);
+            else indices.push(a,c,b,b,c,d);
+          }
+        }
+      }
+    }
+    const geometry=new T.BufferGeometry();
+    const position=new T.Float32BufferAttribute(positions,3);
+    const uv=new T.Float32BufferAttribute(new Float32Array(position.count*2),2);
+    for(let i=0;i<position.count;i++) setTerrainUV(uv,i,position.getX(i),position.getZ(i));
+    geometry.setAttribute('position',position);
+    geometry.setAttribute('uv',uv);
+    geometry.setIndex(indices);
+    geometry.computeVertexNormals();
+    const ground=new T.Mesh(geometry,surface);
+    ground.receiveShadow=true;
+    scene.add(ground);
+  }
+
   function spot(path,metres){
     const index=path.findIndex(p=>p.distance>=metres);
     const p=path[index],n=path[index+1];
     return {x:p.x,z:p.z,yaw:Math.atan2(p.x-n.x,p.z-n.z),pitch:.03};
   }
-  return {nearest,townStop:spot(west,89),eastStop:spot(east,228)};
+  return {nearest,addRoadsideGround,townStop:spot(west,89),eastStop:spot(east,228)};
 }
