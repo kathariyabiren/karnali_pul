@@ -1,6 +1,8 @@
 import * as T from 'three';
 
 const noiseSource = `
+  #ifndef LANDSCAPE_NOISE
+  #define LANDSCAPE_NOISE
   float hashCell(vec2 cell){
     vec3 p=fract(vec3(cell.xyx)*.1031);
     p+=dot(p,p.yzx+33.33);
@@ -18,7 +20,59 @@ const noiseSource = `
   vec2 rotateNoise(vec2 p){
     return mat2(.80,.60,-.60,.80)*p;
   }
+  #endif
 `;
+
+const lowCloudSource = `
+  vec2 lowCloudCoordinates(vec3 origin,vec3 direction,float seconds){
+    vec2 projected=origin.xz+direction.xz*((2050.-origin.y)/direction.y);
+    return projected*.0012+vec2(-3.2,1.6)+(seconds/3.)*vec2(-.034,-.092);
+  }
+
+  float cloudDensity(vec2 p,float detail){
+    float shape=valueNoise(p*.61);
+    vec2 q=rotateNoise(p)*1.03+vec2(shape*.95,-shape*.58);
+    float broad=.46*valueNoise(q)+.27*valueNoise(rotateNoise(q)*2.10);
+    float fine=.17*valueNoise(q*4.32)+.10*valueNoise(rotateNoise(q)*8.7);
+    return broad+mix(.135,fine,detail);
+  }
+`;
+
+export const cloudShadowSource = `
+  ${noiseSource}
+  ${lowCloudSource}
+  float cloudShade(vec3 worldPosition,vec3 sunDirection,float seconds){
+    vec2 cloud=lowCloudCoordinates(worldPosition,sunDirection,seconds);
+    return smoothstep(.43,.64,cloudDensity(cloud,.28));
+  }
+`;
+
+export function addCloudShadows(surface,skyUniforms){
+  const configure=surface.onBeforeCompile;
+  surface.onBeforeCompile=shader=>{
+    configure.call(surface,shader);
+    shader.uniforms.cloudTime=skyUniforms.time;
+    shader.uniforms.cloudSun=skyUniforms.sun;
+    shader.vertexShader=`varying vec3 cloudWorldPosition;\n${shader.vertexShader}`
+      .replace('#include <project_vertex>',`#include <project_vertex>
+        vec4 cloudPoint=vec4(transformed,1.);
+        #ifdef USE_INSTANCING
+          cloudPoint=instanceMatrix*cloudPoint;
+        #endif
+        cloudWorldPosition=(modelMatrix*cloudPoint).xyz;`);
+    shader.fragmentShader=`
+      varying vec3 cloudWorldPosition;
+      uniform float cloudTime;
+      uniform vec3 cloudSun;
+      ${cloudShadowSource}
+      ${shader.fragmentShader}
+    `.replace('#include <lights_fragment_end>',`#include <lights_fragment_end>
+      float shade=cloudShade(cloudWorldPosition,cloudSun,cloudTime);
+      reflectedLight.directDiffuse*=1.-.39*shade;
+      reflectedLight.directSpecular*=1.-.55*shade;
+    `);
+  };
+}
 
 export function createSkyMaterial(sun){
   return new T.ShaderMaterial({
@@ -38,12 +92,7 @@ export function createSkyMaterial(sun){
       uniform float time;
       ${noiseSource}
 
-      float cloudDensity(vec2 p){
-        float shape=valueNoise(p*.61);
-        vec2 q=rotateNoise(p)*(1.03)+vec2(shape*.95,-shape*.58);
-        return .46*valueNoise(q)+.27*valueNoise(rotateNoise(q)*2.10)
-          +.17*valueNoise(q*4.32)+.10*valueNoise(rotateNoise(q)*8.7);
-      }
+      ${lowCloudSource}
 
       void main(){
         vec3 d=normalize(ray);
@@ -64,12 +113,11 @@ export function createSkyMaterial(sun){
             *(.60+.40*valueNoise(rotateNoise(upper)*2.9));
           color=mix(color,vec3(.69,.76,.84),smoothstep(.48,.80,veil)*fade*.41);
 
-          vec2 lower=(cameraPosition.xz+d.xz*((2050.-cameraPosition.y)/d.y))*.0012;
-          lower+=vec2(-3.2,1.6)+driftTime*vec2(-.034,-.092);
-          float density=cloudDensity(lower);
+          vec2 lower=lowCloudCoordinates(cameraPosition,d,time);
+          float density=cloudDensity(lower,1.);
           float coverage=smoothstep(.49,.62,density)*fade;
           if(coverage>.001){
-            float lit=clamp(.50+(density-cloudDensity(lower+sun.xz*.23))*3.4,0.,1.);
+            float lit=clamp(.50+(density-cloudDensity(lower+sun.xz*.23,1.))*3.4,0.,1.);
             vec3 shade=mix(vec3(.36,.45,.57),vec3(.56,.64,.72),lit);
             vec3 cloud=mix(shade,vec3(.94,.93,.88),lit*.76+.13);
             cloud=mix(horizon,cloud,smoothstep(.035,.3,d.y));

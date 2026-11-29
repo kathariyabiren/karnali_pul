@@ -64,13 +64,22 @@
 <p id="error" role="alert" hidden></p>
 <script type="importmap">{"imports":{"three":"./vendor/three.module.js"}}</script>
 <script type="module">
-  import('./walk.js').catch(error => {
-    console.error(error);
+  function showStartupError(message) {
     document.querySelector('#start').hidden = true;
-    const message = document.querySelector('#error');
-    message.textContent = 'The 3D scene could not load. Open this page in a browser with WebGL enabled.';
-    message.hidden = false;
-  });
+    const alert = document.querySelector('#error');
+    alert.textContent = message;
+    alert.hidden = false;
+  }
+
+  if (location.protocol === 'file:') {
+    showStartupError('Open the game through a local web server. See the README for the launch command.');
+  } else {
+    import('./walk.js?v=cloud-shadows').catch(error => {
+      console.error(error);
+      const detail = error instanceof Error ? error.message : 'A required game file failed to load.';
+      showStartupError(`The 3D scene could not load. ${detail}`);
+    });
+  }
 </script>
 </body>
 </html>

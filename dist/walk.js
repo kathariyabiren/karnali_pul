@@ -1,6 +1,6 @@
 import * as T from 'three';
-import {addTerrainDetail,createSkyMaterial} from './landscape.js';
-import {addVegetation} from './vegetation.js';
+import {addCloudShadows,addTerrainDetail,cloudShadowSource,createSkyMaterial} from './landscape.js?v=cloud-shadows';
+import {addVegetation} from './vegetation.js?v=cloud-shadows';
 import {createBoat} from './boat.js';
 import {buildApproaches,setPavementUV} from './approaches.js';
 import {buildChisapani} from './town.js';
@@ -11,7 +11,12 @@ const scene = new T.Scene();
 const bridge = new T.Group();
 scene.add(bridge);
 const camera = new T.PerspectiveCamera(61, 1, 0.1, 12000);
-const renderer = new T.WebGLRenderer({antialias:true});
+let renderer;
+try{
+  renderer=new T.WebGLRenderer({antialias:true});
+}catch(error){
+  throw new Error('The browser could not start WebGL 2. Check that hardware acceleration is enabled.',{cause:error});
+}
 renderer.setPixelRatio(Math.min(devicePixelRatio, 1.75));
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = T.PCFSoftShadowMap;
@@ -481,6 +486,7 @@ async function runWalkthrough(){
   geo.computeVertexNormals();
   const terrain=new T.Mesh(geo,material(0xffffff,{map:satellite,roughness:1}));
   addTerrainDetail(terrain.material);
+  addCloudShadows(terrain.material,sky.material.uniforms);
   terrain.receiveShadow=true;
   scene.add(terrain);
   const irrigation=createIrrigationIntake({scene,terrain:terrain.material,groundHeight:meshHeight,riverLevel:waterLevel});
@@ -503,7 +509,8 @@ async function runWalkthrough(){
     if(y<waterLevel(z)+5||rise>56) return null;
     return {y,cover:T.MathUtils.clamp((green-red-3)/15,0,1),shrub:rise>28||green-red<7||y<waterLevel(z)+13};
   }
-  const updateVegetation=addVegetation({scene,sampleGround:sampleVegetationGround,random});
+  const updateVegetation=addVegetation({scene,sampleGround:sampleVegetationGround,random,
+    skyUniforms:sky.material.uniforms});
 
   const reflectionTarget=new T.WebGLRenderTarget(1,1,{
     type:renderer.extensions.has('EXT_color_buffer_float')?T.HalfFloatType:T.UnsignedByteType
@@ -517,7 +524,7 @@ async function runWalkthrough(){
   const reflectedOrigin=new T.Vector3(), reflectedForward=new T.Vector3(), reflectedUp=new T.Vector3();
   const river=new T.Mesh(new T.PlaneGeometry(9600,11000,1,1),new T.ShaderMaterial({
     uniforms:{
-      time:{value:0},sun:{value:sunDirection},channelMask:{value:waterMask},
+      time:{value:0},cloudTime:sky.material.uniforms.time,sun:{value:sunDirection},channelMask:{value:waterMask},
       origin:{value:new T.Vector2(originU,originV)},invPixelMeters:{value:1/pixelMeters},
       axis:{value:new T.Vector2(axisEast,axisSouth)},
       reflectionMap:{value:reflectionTarget.texture},reflectionMatrix:{value:reflectionMatrix},
@@ -534,6 +541,8 @@ async function runWalkthrough(){
       uniform sampler2D channelMask;uniform sampler2D reflectionMap;
       uniform vec2 origin;uniform float invPixelMeters;uniform vec2 axis;
       uniform vec4 wake;uniform float wakeStrength;
+      uniform float cloudTime;
+      ${cloudShadowSource}
       ${irrigation.footprintShader}
       float hash(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}
       float noise(vec2 p){
@@ -612,6 +621,8 @@ async function runWalkthrough(){
         float brokenSurface=smoothstep(.035,.17,abs(slope.x+slope.y*.6));
         color+=vec3(.022,.036,.042)*brokenSurface*(1.-smoothstep(.1,.85,view.y));
 
+        float shade=cloudShade(point,sun,cloudTime);
+        color*=1.-.25*shade;
         vec2 projected=reflected.xy/reflected.w*.5+.5;
         float distortion=mix(.043,.20,smoothstep(0.,.46,view.y));
         vec2 reflectionUV=projected+vec2(-slope.x,slope.y)*distortion;
@@ -623,7 +634,7 @@ async function runWalkthrough(){
         color=mix(color,reflection*.91,fresnel*(.88-shallow*.28));
 
         float sunDot=max(dot(reflect(-sun,n),view),0.);
-        color+=(pow(sunDot,190.)*.81+pow(sunDot,34.)*.084)*vec3(.87,.68,.43);
+        color+=(pow(sunDot,190.)*.81+pow(sunDot,34.)*.084)*vec3(.87,.68,.43)*(1.-.7*shade);
         float bankBreakup=noise(p*vec2(.25,.14)-vec2(-.065,.21)*time);
         float bankFoam=(1.-smoothstep(.53,.65,channel.g))*smoothstep(.68,.88,bankBreakup);
         color=mix(color,vec3(.57,.60,.52),bankFoam*.21);

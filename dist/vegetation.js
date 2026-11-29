@@ -1,4 +1,5 @@
 import * as T from 'three';
+import {addCloudShadows} from './landscape.js?v=cloud-shadows';
 
 const cellSize=120;
 const detailDistance=200;
@@ -116,8 +117,9 @@ function makeTemplate(kind,detailed){
   return tree;
 }
 
-export function addVegetation({scene,sampleGround,random}){
+export function addVegetation({scene,sampleGround,random,skyUniforms}){
   const surface=new T.MeshStandardMaterial({vertexColors:true,roughness:.93,side:T.DoubleSide});
+  addCloudShadows(surface,skyUniforms);
   // The near and far variants share crown colours and placement.
   const templates=Array.from({length:3},(_,kind)=>[makeTemplate(kind,false),makeTemplate(kind,true)]);
   const tiles=new Map();
