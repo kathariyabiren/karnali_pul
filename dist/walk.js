@@ -436,16 +436,33 @@ async function runWalkthrough(){
     }
   }
 
+  const reflectionTarget=new T.WebGLRenderTarget(1,1,{
+    type:renderer.extensions.has('EXT_color_buffer_float')?T.HalfFloatType:T.UnsignedByteType
+  });
+  const reflectionCamera=new T.PerspectiveCamera();
+  const reflectionMatrix=new T.Matrix4();
+  const waterNormal=new T.Vector3(0,1,.0027).normalize();
+  const riverPlane=new T.Plane().setFromNormalAndCoplanarPoint(waterNormal,new T.Vector3(0,2,0));
+  const reflectionClip=riverPlane.clone();
+  reflectionClip.constant-=.12;
+  const reflectedOrigin=new T.Vector3(), reflectedForward=new T.Vector3(), reflectedUp=new T.Vector3();
   const river=new T.Mesh(new T.PlaneGeometry(9600,11000,1,1),new T.ShaderMaterial({
     uniforms:{
-      time:{value:0},sun:{value:sunDirection}, channelMask:{value:waterMask},
-      origin:{value:new T.Vector2(originU,originV)}, invPixelMeters:{value:1/pixelMeters},
-      axis:{value:new T.Vector2(axisEast,axisSouth)}
+      time:{value:0},sun:{value:sunDirection},channelMask:{value:waterMask},
+      origin:{value:new T.Vector2(originU,originV)},invPixelMeters:{value:1/pixelMeters},
+      axis:{value:new T.Vector2(axisEast,axisSouth)},
+      reflectionMap:{value:reflectionTarget.texture},reflectionMatrix:{value:reflectionMatrix}
     },
-    vertexShader:`varying vec3 point;
-      void main(){point=(modelMatrix*vec4(position,1.)).xyz;point.y=2.-point.z*.0027;gl_Position=projectionMatrix*viewMatrix*vec4(point,1.);}`,
-    fragmentShader:`varying vec3 point;uniform float time;uniform vec3 sun;
-      uniform sampler2D channelMask;uniform vec2 origin;uniform float invPixelMeters;uniform vec2 axis;
+    vertexShader:`varying vec3 point;varying vec4 reflected;uniform mat4 reflectionMatrix;
+      void main(){
+        point=(modelMatrix*vec4(position,1.)).xyz;
+        point.y=2.-point.z*.0027;
+        reflected=reflectionMatrix*vec4(point,1.);
+        gl_Position=projectionMatrix*viewMatrix*vec4(point,1.);
+      }`,
+    fragmentShader:`varying vec3 point;varying vec4 reflected;uniform float time;uniform vec3 sun;
+      uniform sampler2D channelMask;uniform sampler2D reflectionMap;
+      uniform vec2 origin;uniform float invPixelMeters;uniform vec2 axis;
       float hash(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}
       float noise(vec2 p){
         vec2 i=floor(p), f=fract(p);
@@ -453,37 +470,87 @@ async function runWalkthrough(){
         return mix(mix(hash(i),hash(i+vec2(1.,0.)),f.x),
                    mix(hash(i+vec2(0.,1.)),hash(i+vec2(1.,1.)),f.x),f.y);
       }
-      float waves(vec2 p){
-        p=vec2(p.x*.42,p.y*.92-time*.81);
-        float warp=noise(p*.17+vec2(0.,time*.09));
-        return noise(p+warp*2.)*.72+noise(p*1.94+warp)*.28;
+      float waves(vec2 p,float detail){
+        vec2 flow=vec2(-.30,.95);
+        vec2 moving=p-flow*time*1.18;
+        vec2 ripples=vec2(dot(moving,vec2(.95,.30)),dot(moving,flow));
+        float warp=noise(ripples*.045);
+        float broad=noise(ripples*vec2(.16,.055)+warp*.72);
+        float small=noise(ripples*vec2(.46,.21)+vec2(warp*1.3,time*.08));
+        float fine=noise(ripples*vec2(1.55,.78)-vec2(time*.14,warp));
+        return broad*.58+small*.33+fine*.09*detail;
       }
       void main(){
         vec2 p=point.xz;
         vec2 tilePosition=origin+vec2(axis.x*p.x-axis.y*p.y,axis.y*p.x+axis.x*p.y)*invPixelMeters;
         vec2 uv=tilePosition/vec2(1024.,1280.);
         if(any(lessThan(uv,vec2(0.)))||any(greaterThan(uv,vec2(1.)))) discard;
-        if(texture2D(channelMask,vec2(uv.x,1.-uv.y)).r<.54) discard;
+        vec2 channel=texture2D(channelMask,vec2(uv.x,1.-uv.y)).rg;
+        if(channel.r<.54) discard;
+
         float dist=length(cameraPosition-point);
-        float wave=waves(p);
-        float strength=mix(.24,.10,smoothstep(25.,250.,dist));
-        vec3 n=normalize(vec3(wave-waves(p+vec2(.35,0.)),1.,wave-waves(p+vec2(0.,.35)))*vec3(strength,1.,strength));
+        float detail=1.-smoothstep(38.,240.,dist);
+        float wave=waves(p,detail);
+        vec2 slope=vec2(wave-waves(p+vec2(.39,0.),detail),wave-waves(p+vec2(0.,.39),detail));
+        vec3 n=normalize(vec3(slope.x*.88,1.,.0027+slope.y*.88));
         vec3 view=normalize(cameraPosition-point);
-        float fresnel=pow(1.-max(dot(view,n),0.),4.);
-        float current=noise(vec2(p.x*.087,p.y*.021-time*.04));
-        vec3 color=mix(vec3(.042,.17,.142),vec3(.094,.238,.218),current);
-        color=mix(color,vec3(.38,.51,.57),fresnel*.72);
-        color+=vec3(.075,.10,.094)*(wave-.5)*(1.-smoothstep(80.,450.,dist));
-        float glint=pow(max(dot(reflect(-sun,n),view),0.),112.);
-        color+=glint*vec3(.8,.57,.28);
-        color=mix(color,vec3(.40,.51,.59),1.-exp(-dist*dist*.00000047));
+        float fresnel=.025+.975*pow(1.-max(dot(view,n),0.),5.);
+        float current=noise(p*vec2(.038,.022)-vec2(-.014,.048)*time);
+        float shallow=1.-smoothstep(.49,.98,channel.g);
+        vec3 deep=mix(vec3(.033,.123,.119),vec3(.063,.186,.159),current);
+        vec3 color=mix(deep,vec3(.235,.252,.167),shallow*.65);
+        color+=vec3(.035,.050,.044)*(wave-.5)*(1.-smoothstep(150.,570.,dist));
+
+        vec2 projected=reflected.xy/reflected.w*.5+.5;
+        vec2 reflectionUV=projected+vec2(-slope.x,slope.y)*mix(.065,.027,detail);
+        vec2 border=min(projected,1.-projected);
+        float reflectionWeight=smoothstep(0.,.05,min(border.x,border.y))*step(0.,reflected.w);
+        vec3 reflection=texture2D(reflectionMap,clamp(reflectionUV,vec2(.001),vec2(.999))).rgb;
+        reflection=mix(vec3(.32,.46,.52),reflection,reflectionWeight);
+        color=mix(color,reflection,fresnel*(1.-shallow*.38));
+
+        float glint=pow(max(dot(reflect(-sun,n),view),0.),140.);
+        color+=glint*vec3(.74,.54,.30);
+        float bankBreakup=noise(p*vec2(.21,.13)-vec2(-.06,.19)*time);
+        float bankFoam=(1.-smoothstep(.55,.66,channel.g))*smoothstep(.63,.88,bankBreakup);
+        color=mix(color,vec3(.62,.63,.53),bankFoam*.24);
+        color=mix(color,vec3(.40,.51,.59),1.-exp(-dist*dist*.00000024));
         gl_FragColor=vec4(color,1.);
+        #include <tonemapping_fragment>
         #include <colorspace_fragment>
       }`
   }));
   river.rotation.x=-Math.PI/2;
-
   scene.add(river);
+
+  const previousReflectionPosition=new T.Vector3(Infinity,Infinity,Infinity);
+  const previousReflectionRotation=new T.Quaternion();
+  function renderReflection(){
+    if(previousReflectionPosition.equals(camera.position)&&previousReflectionRotation.equals(camera.quaternion)) return;
+    previousReflectionPosition.copy(camera.position);
+    previousReflectionRotation.copy(camera.quaternion);
+    const distance=riverPlane.distanceToPoint(camera.position);
+    reflectedOrigin.copy(camera.position).addScaledVector(waterNormal,-2*distance);
+    camera.getWorldDirection(reflectedForward).reflect(waterNormal);
+    reflectedUp.set(0,1,0).applyQuaternion(camera.quaternion).reflect(waterNormal);
+    reflectionCamera.position.copy(reflectedOrigin);
+    reflectionCamera.up.copy(reflectedUp);
+    reflectionCamera.lookAt(reflectedForward.add(reflectedOrigin));
+    reflectionCamera.projectionMatrix.copy(camera.projectionMatrix);
+    reflectionCamera.updateMatrixWorld();
+    reflectionMatrix.multiplyMatrices(reflectionCamera.projectionMatrix,reflectionCamera.matrixWorldInverse);
+    // Keep the sky centred on the mirrored viewer and clip submerged geometry.
+    sky.position.copy(reflectedOrigin);
+    river.visible=false;
+    renderer.clippingPlanes=[reflectionClip];
+    renderer.shadowMap.autoUpdate=false;
+    renderer.setRenderTarget(reflectionTarget);
+    renderer.render(scene,reflectionCamera);
+    renderer.setRenderTarget(null);
+    renderer.shadowMap.autoUpdate=true;
+    renderer.clippingPlanes=[];
+    river.visible=true;
+  }
 
   const stops=[
     {x:-321,z:0,yaw:-Math.PI/2,pitch:.03},
@@ -625,6 +692,12 @@ async function runWalkthrough(){
     camera.fov=innerWidth<620?72:61;
     camera.updateProjectionMatrix();
     renderer.setSize(innerWidth,innerHeight);
+    const reflectionScale=Math.min(.45,640/Math.max(innerWidth,innerHeight));
+    previousReflectionPosition.set(Infinity,Infinity,Infinity);
+    reflectionTarget.setSize(
+      Math.max(1,Math.round(innerWidth*reflectionScale)),
+      Math.max(1,Math.round(innerHeight*reflectionScale))
+    );
   }
   window.addEventListener('resize',resize);
   resize();
@@ -693,6 +766,7 @@ async function runWalkthrough(){
     shadowCenter.set(mode==='walk'?Math.round(viewer.x/5)*5:-75,deck,0);
     sun.target.position.copy(shadowCenter);
     sun.position.copy(shadowCenter).addScaledVector(sunDirection,260);
+    renderReflection();
     sky.position.copy(camera.position);
     renderer.render(scene,camera);
   }
