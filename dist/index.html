@@ -14,10 +14,11 @@
 <main id="intro">
   <p class="eyebrow">A WALK ACROSS THE KARNALI RIVER</p>
   <h1>Karnali<br>Bridge</h1>
-  <p class="description">Explore the bridge on foot or fly over the river and wooded hills of Chisapani.</p>
+  <p class="description">Explore the bridge on foot, from the air, or by boat on the Karnali River.</p>
   <div class="intro-actions">
     <button id="start" type="button" disabled>Loading the bridge…</button>
     <button id="start-flight" type="button" hidden>Start flying</button>
+    <button id="start-boat" type="button" hidden>Boat ride</button>
   </div>
   <a class="drawing-link" href="./compare.html">Compare with the drawings</a>
 </main>
@@ -31,6 +32,10 @@
 <aside id="flight" aria-label="Flight status" hidden>
   <div class="route-title"><span>FLIGHT MODE</span><span id="altitude"></span></div>
   <button id="top-view" type="button">Top view</button>
+</aside>
+<aside id="boat-panel" aria-label="Boat status" hidden>
+  <div class="route-title"><span>BOAT RIDE</span><span id="boat-speed"></span></div>
+  <div id="boat-route"></div>
 </aside>
 <div id="reticle" hidden></div>
 <div id="touch" hidden aria-label="Movement controls">
@@ -47,6 +52,7 @@
   <span id="controls" hidden><kbd>W A S D</kbd> Move <span class="divider">/</span> Drag to look <span class="divider">/</span> <kbd>Shift</kbd> Run</span>
   <div id="mode-actions" hidden>
     <button id="toggle-flight" type="button">Fly</button>
+    <button id="board-boat" type="button">Boat ride</button>
     <button id="overview" type="button">Bridge overview</button>
   </div>
 </footer>

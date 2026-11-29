@@ -48,11 +48,13 @@ body.drawing-view canvas{cursor:default}
 .drawing-link{display:block;width:max-content;margin-top:14px;color:#edf4e9;text-underline-offset:3px}
 .drawing-link:focus-visible{outline:2px solid var(--lime);outline-offset:4px}
 .intro-actions{display:flex;flex-wrap:wrap;gap:8px}
-#start-flight{padding:12px 16px;font-weight:700}
-#flight{position:fixed;right:clamp(18px,4vw,62px);top:clamp(65px,10vw,92px);width:min(260px,calc(100vw - 36px));padding:12px 14px;background:#142827dc;border:1px solid #ffffff44}
+#start-flight,#start-boat{padding:12px 16px;font-weight:700}
+#flight,#boat-panel{position:fixed;right:clamp(18px,4vw,62px);top:clamp(65px,10vw,92px);width:min(260px,calc(100vw - 36px));padding:12px 14px;background:#142827dc;border:1px solid #ffffff44}
 #top-view{margin-top:9px;padding:6px 10px;font-size:14px}
 #mode-actions{display:flex;flex-wrap:wrap;gap:6px;margin-left:auto}
 #mode-actions button{padding:8px 12px;font-size:14px}
 #touch-flight{position:fixed;display:flex;flex-direction:column;gap:5px;bottom:96px;right:18px}
 #touch-flight button{min-height:44px;padding:5px 10px;touch-action:none}
 @media(max-width:700px){footer{flex-wrap:wrap}#controls{width:100%}#mode-actions button{font-size:12px}}
+
+#boat-route{margin-top:6px;font-size:14px}

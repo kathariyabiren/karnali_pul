@@ -1,6 +1,7 @@
 import * as T from 'three';
 import {addTerrainDetail,createSkyMaterial} from './landscape.js';
 import {addVegetation} from './vegetation.js';
+import {createBoat} from './boat.js';
 
 const $ = selector => document.querySelector(selector);
 const scene = new T.Scene();
@@ -467,7 +468,8 @@ async function runWalkthrough(){
       time:{value:0},sun:{value:sunDirection},channelMask:{value:waterMask},
       origin:{value:new T.Vector2(originU,originV)},invPixelMeters:{value:1/pixelMeters},
       axis:{value:new T.Vector2(axisEast,axisSouth)},
-      reflectionMap:{value:reflectionTarget.texture},reflectionMatrix:{value:reflectionMatrix}
+      reflectionMap:{value:reflectionTarget.texture},reflectionMatrix:{value:reflectionMatrix},
+      wake:{value:new T.Vector4()},wakeStrength:{value:0}
     },
     vertexShader:`varying vec3 point;varying vec4 reflected;uniform mat4 reflectionMatrix;
       void main(){
@@ -479,6 +481,7 @@ async function runWalkthrough(){
     fragmentShader:`varying vec3 point;varying vec4 reflected;uniform float time;uniform vec3 sun;
       uniform sampler2D channelMask;uniform sampler2D reflectionMap;
       uniform vec2 origin;uniform float invPixelMeters;uniform vec2 axis;
+      uniform vec4 wake;uniform float wakeStrength;
       float hash(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}
       float noise(vec2 p){
         vec2 i=floor(p), f=fract(p);
@@ -530,6 +533,15 @@ async function runWalkthrough(){
         float bankBreakup=noise(p*vec2(.21,.13)-vec2(-.06,.19)*time);
         float bankFoam=(1.-smoothstep(.55,.66,channel.g))*smoothstep(.63,.88,bankBreakup);
         color=mix(color,vec3(.62,.63,.53),bankFoam*.24);
+        if(wakeStrength>.01){
+          vec2 behind=p-wake.xy;
+          float lengthwise=dot(behind,wake.zw);
+          float crosswise=abs(dot(behind,vec2(-wake.w,wake.z)));
+          float tail=smoothstep(2.,4.,lengthwise)*(1.-smoothstep(8.,31.,lengthwise));
+          float arms=1.-smoothstep(.12,.51,abs(crosswise-lengthwise*.28));
+          float turbulence=noise(vec2(lengthwise*.79-time*.9,crosswise*1.19));
+          color=mix(color,vec3(.57,.69,.65),wakeStrength*tail*arms*turbulence*.48);
+        }
         color=mix(color,vec3(.40,.51,.59),1.-exp(-dist*dist*.00000024));
         gl_FragColor=vec4(color,1.);
         #include <tonemapping_fragment>
@@ -570,6 +582,58 @@ async function runWalkthrough(){
     renderer.shadowMap.autoUpdate=true;
     renderer.clippingPlanes=[];
     river.visible=true;
+  }
+
+  const boat=createBoat();
+  boat.visible=false;
+  scene.add(boat);
+  const launch={x:-180,z:-64,heading:Math.PI};
+  const boatPosition=new T.Vector2();
+  let boatHeading=launch.heading, boatSpeed=0, boatRoll=0;
+  function canNavigate(x,z){
+    const u=originU+(x*axisEast-z*axisSouth)/pixelMeters;
+    const v=originV+(x*axisSouth+z*axisEast)/pixelMeters;
+    if(u<1||v<1||u>=gridWidth-1||v>=gridHeight-1) return false;
+    return maskPixels[pixelIndex(u,v)]>=200&&ground(u,v,x,z)<waterLevel(z)-.08;
+  }
+  function hullClearsBank(x,z,heading){
+    const fx=-Math.sin(heading),fz=-Math.cos(heading);
+    return canNavigate(x,z)&&canNavigate(x+fx*3.1,z+fz*3.1)
+      &&canNavigate(x-fx*2.8,z-fz*2.8)
+      &&canNavigate(x+fz*1.2,z-fx*1.2)&&canNavigate(x-fz*1.2,z+fx*1.2);
+  }
+  function sail(dt,throttle,steering,boost){
+    const desiredSpeed=throttle*(throttle<0?3.6:boost?13:8.5);
+    boatSpeed=T.MathUtils.damp(boatSpeed,desiredSpeed,throttle===0?2.2:1.8,dt);
+    const heading=boatHeading-steering*dt*(.56+Math.min(Math.abs(boatSpeed)*.10,.67));
+    const x=boatPosition.x-Math.sin(heading)*boatSpeed*dt;
+    const z=boatPosition.y-Math.cos(heading)*boatSpeed*dt;
+    const clear=hullClearsBank(x,z,heading);
+    if(clear){
+      boatHeading=heading;
+      boatPosition.set(x,z);
+    }else{
+      boatSpeed=0;
+      if(hullClearsBank(boatPosition.x,boatPosition.y,heading)) boatHeading=heading;
+    }
+    const chop=elapsed*1.65+boatPosition.x*.075+boatPosition.y*.12;
+    const ripple=motion.matches?0:Math.sin(chop)*.038+Math.sin(chop*.59)*.021;
+    const forwardSpeed=Math.max(0,boatSpeed);
+    boatRoll=T.MathUtils.damp(boatRoll,steering*forwardSpeed*.007,3.5,dt);
+    const trim=motion.matches?0:forwardSpeed*.0018+Math.sin(chop*.91)*.012;
+    boat.position.set(boatPosition.x,waterLevel(boatPosition.y)+ripple,boatPosition.y);
+    boat.rotation.set(trim,boatHeading,
+      motion.matches?0:boatRoll+Math.sin(chop*.72)*.014,'YXZ');
+    camera.position.copy(boat.position);
+    camera.position.y+=1.24;
+    camera.rotation.set(pitch,boatHeading+yaw,0);
+    river.material.uniforms.wake.value.set(boatPosition.x,boatPosition.y,
+      Math.sin(boatHeading),Math.cos(boatHeading));
+    river.material.uniforms.wakeStrength.value=clamp(boatSpeed/9,0,1);
+    const under=Math.abs(boatPosition.y)<7&&boatPosition.x>xStart&&boatPosition.x<xEnd;
+    const status=under?'Under Karnali Bridge':boatPosition.y<0?'Upstream of the bridge':'Downstream of the bridge';
+    $('#boat-route').textContent=clear?status:'Shallow water · turn or reverse';
+    $('#boat-speed').textContent=Math.round(Math.abs(boatSpeed)*3.6)+' km/h';
   }
 
   const stops=[
@@ -618,12 +682,25 @@ async function runWalkthrough(){
         pitch=camera.rotation.x;
       }
     }
+    if(next==='boat'){
+      boatPosition.set(launch.x,launch.z);
+      boatHeading=launch.heading;
+      boatSpeed=boatRoll=0;
+      yaw=0;
+      pitch=.13;
+    }
     if(next==='walk'){
       yaw=walkView.yaw;
       pitch=walkView.pitch;
     }
     mode=next;
-    const active=next!=='intro', flying=next==='fly';
+    const active=next!=='intro', flying=next==='fly', boating=next==='boat';
+    boat.visible=boating;
+    if(!boating) river.material.uniforms.wakeStrength.value=0;
+    $('#boat-panel').hidden=!boating;
+    $('#board-boat').hidden=boating;
+    $('#touch [data-key="KeyA"]').ariaLabel=boating?'Steer left':'Step left';
+    $('#touch [data-key="KeyD"]').ariaLabel=boating?'Steer right':'Step right';
     document.body.classList.toggle('walking',active);
     intro.hidden=active;
     route.hidden=next!=='walk';
@@ -631,9 +708,13 @@ async function runWalkthrough(){
     $('#mode-actions').hidden=controlText.hidden=$('#reticle').hidden=!active;
     $('#touch').hidden=!active||!touchDevice;
     $('#touch-flight').hidden=!flying||!touchDevice;
-    toggleFlight.textContent=flying?'Land on bridge':'Fly';
-    toggleFlight.title=flying?'Return to your last position on the bridge (F)':'Enter flight mode (F)';
-    if(touchDevice){
+    toggleFlight.textContent=boating?'Back to bridge':flying?'Land on bridge':'Fly';
+    toggleFlight.title=boating?'Return to your last position on the bridge':flying?'Return to your last position on the bridge (F)':'Enter flight mode (F)';
+    if(boating){
+      controlText.innerHTML=touchDevice
+        ? 'Hold up to go forward · Left and right steer · Drag to look'
+        : '<kbd>W / S</kbd> Forward / reverse <span class="divider">/</span> <kbd>A / D</kbd> Steer <span class="divider">/</span> Drag to look <span class="divider">/</span> <kbd>Shift</kbd> Boost';
+    }else if(touchDevice){
       controlText.textContent='Hold a direction to move · Drag to look';
     }else{
       controlText.innerHTML=flying
@@ -657,9 +738,11 @@ async function runWalkthrough(){
   jump(0);
   $('#start').addEventListener('click',()=>{jump(0);setMode('walk');});
   $('#start-flight').addEventListener('click',()=>{jump(0);setMode('fly');});
+  $('#start-boat').addEventListener('click',()=>{jump(0);setMode('boat');});
+  $('#board-boat').addEventListener('click',()=>setMode('boat'));
   $('#overview').addEventListener('click',()=>setMode('intro'));
   $('#top-view').addEventListener('click',topView);
-  toggleFlight.addEventListener('click',()=>setMode(mode==='fly'?'walk':'fly'));
+  toggleFlight.addEventListener('click',()=>setMode(mode==='walk'?'fly':'walk'));
   document.querySelectorAll('[data-stop]').forEach(button=>{
     button.addEventListener('click',()=>{jump(Number(button.dataset.stop));canvas.focus();});
   });
@@ -732,7 +815,11 @@ async function runWalkthrough(){
     if(!motion.matches) elapsed+=dt;
     sky.material.uniforms.time.value=elapsed;
     river.material.uniforms.time.value=elapsed;
-    if(mode!=='intro'){
+    if(mode==='boat'){
+      const throttle=held('KeyW','ArrowUp')-held('KeyS','ArrowDown');
+      const steering=held('KeyD','ArrowRight')-held('KeyA','ArrowLeft');
+      sail(dt,throttle,steering,held('ShiftLeft','ShiftRight'));
+    }else if(mode!=='intro'){
       const forward=held('KeyW','ArrowUp')-held('KeyS','ArrowDown');
       const lateral=held('KeyD')-held('KeyA');
       const boost=held('ShiftLeft','ShiftRight');
@@ -797,4 +884,5 @@ async function runWalkthrough(){
   $('#start').disabled=false;
   $('#start').textContent='Start walking';
   $('#start-flight').hidden=false;
+  $('#start-boat').hidden=false;
 }

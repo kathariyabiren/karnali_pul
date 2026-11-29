@@ -21,6 +21,10 @@ Open http://127.0.0.1:4173/ in a WebGL-capable browser and choose **Start walkin
 
 Choose **Start flying** on the opening screen or **Fly** while walking. **WASD** moves horizontally, **E** ascends, **Q** descends, and **Shift** boosts. Drag to look around. **T** or **Top view** places you directly above the bridge and points the camera straight down. **F** toggles flight during exploration. **Land on bridge** returns to the last walking position. Touchscreens have on-screen movement and altitude controls.
 
+## Take a boat ride
+
+Select **Boat ride** to start upstream facing the bridge. Hold **W** to go forward, **S** to reverse, and **A/D** to steer. Hold **Shift** to boost and drag to look around, including up at the bridge as you pass beneath it. Touch controls are available. **Back to bridge** returns to your last walking position.
+
 ## Bridge references
 
 - [Karnali Cable-Stayed Bridge engineering study](https://www.nepjol.info/index.php/JIE/article/view/10873/8857)
