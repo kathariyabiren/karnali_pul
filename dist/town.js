@@ -1,20 +1,23 @@
 import * as T from 'three';
 
-const wallColors=[0xb49672,0xd0bc9b,0x9f7659,0xc9b3a0,0xc3a279,0xaab2a2,0xbc8576];
-const roofs=[0x596769,0x667c77,0x8b674c,0x555d60,0x7d8076,0x537678];
+const wallColors=[0xbca483,0xded8c5,0xa17457,0xb8c8c8,0xd2b789,0x85aaa1,0xc29284];
+const roofs=[0x8e989d,0x658688,0x926551,0x677076,0xaaa9a0,0x638899];
 const glass=0x343735;
 
 export function buildChisapani({scene,footprints,heightAt,roadNear,random}){
-  const positions=[],colors=[];
+  const positions=[],colors=[],surfaces=[];
   const color=new T.Color();
-  function triangle(a,b,c,hex){
+  function triangle(a,b,c,hex,ribAxis=null){
     positions.push(...a,...b,...c);
     color.setHex(hex);
-    for(let i=0;i<3;i++) colors.push(color.r,color.g,color.b);
+    for(const [x,,z] of [a,b,c]){
+      colors.push(color.r,color.g,color.b);
+      surfaces.push(ribAxis?x*ribAxis.x+z*ribAxis.y:0,ribAxis?1:0);
+    }
   }
-  function quad(a,b,c,d,hex){
-    triangle(a,b,c,hex);
-    triangle(a,c,d,hex);
+  function quad(a,b,c,d,hex,ribAxis=null){
+    triangle(a,b,c,hex,ribAxis);
+    triangle(a,c,d,hex,ribAxis);
   }
   const grid=new Map();
   const cell=24;
@@ -62,6 +65,23 @@ export function buildChisapani({scene,footprints,heightAt,roadNear,random}){
     const halfWidth=Math.max(.1,Math.max(...across)-ridge);
     const roofY=p=>eaves+roofHeight*(1-Math.min(1,Math.abs(p.dot(cross)-ridge)/halfWidth));
     const orientation=Math.sign(T.ShapeUtils.area(points));
+    const trim=[0x416965,0xc7b592,0x794f3e,0x526d83][Math.abs(Math.floor(center.x+center.y))%4];
+    let shopEdge=-1, bestExposure=0;
+    if(frontage){
+      for(let i=0;i<points.length;i++){
+        const a=points[i],b=points[(i+1)%points.length];
+        const length=a.distanceTo(b);
+        if(length<3.4) continue;
+        const mid=a.clone().lerp(b,.5), nearest=roadNear(mid.x,mid.y);
+        const normal=new T.Vector2(b.y-a.y,a.x-b.x).multiplyScalar(orientation/length);
+        const facing=normal.dot(new T.Vector2(nearest.x-mid.x,nearest.z-mid.y));
+        const exposure=facing>1?length*facing/Math.max(1,nearest.distance)**2:0;
+        if(exposure>bestExposure){
+          shopEdge=i;
+          bestExposure=exposure;
+        }
+      }
+    }
 
     for(let i=0;i<points.length;i++){
       const a=points[i],b=points[(i+1)%points.length];
@@ -78,27 +98,102 @@ export function buildChisapani({scene,footprints,heightAt,roadNear,random}){
       const length=a.distanceTo(b);
       if(length<2.85) continue;
       const outward=new T.Vector2(b.y-a.y,a.x-b.x).multiplyScalar(orientation/length);
-      const level=eaves-height;
-      const windows=Math.min(4,Math.max(1,Math.floor(length/3.5)));
+      const buildingLevel=eaves-height;
       const mid=a.clone().lerp(b,.5);
-      const front=frontage&&outward.dot(new T.Vector2(road.x-mid.x,road.z-mid.y))>1;
-      for(let window=1;window<=windows;window++){
-        const t=window/(windows+1);
-        const half=(front?1.12:.60)/length;
-        const l=a.clone().lerp(b,t-half).addScaledVector(outward,.025);
-        const r=a.clone().lerp(b,t+half).addScaledVector(outward,.025);
-        const sill=level+(front?.14:.88),head=level+2.08;
-        quad([l.x,sill,l.y],[r.x,sill,r.y],[r.x,head,r.y],[l.x,head,l.y],front?0x575b53:glass);
-        if(height>4.5){
-          quad([l.x,level+3.15,l.y],[r.x,level+3.15,r.y],[r.x,level+4.22,r.y],[l.x,level+4.22,l.y],glass);
+      let level=buildingLevel;
+      const along=b.clone().sub(a).divideScalar(length);
+      const point=(u,y,d)=>[a.x+along.x*u+outward.x*d,level+y,a.y+along.y*u+outward.y*d];
+      const panel=(l,r,low,high,depth,color)=>quad(
+        point(l,low,depth),point(r,low,depth),point(r,high,depth),point(l,high,depth),color);
+      function block(l,r,low,high,back,front,color){
+        panel(l,r,low,high,front,color);
+        quad(point(l,high,back),point(l,high,front),point(r,high,front),point(r,high,back),color);
+        for(const edge of [l,r]){
+          quad(point(edge,low,back),point(edge,low,front),point(edge,high,front),point(edge,high,back),color);
         }
       }
-      if(front&&length<22&&random()>.3){
-        const extension=1.25;
-        const color=random()>.5?0x657a70:0x886148;
-        quad([a.x,level+2.47,a.y],[b.x,level+2.47,b.y],
-          [b.x+outward.x*extension,level+2.04,b.y+outward.y*extension],
-          [a.x+outward.x*extension,level+2.04,a.y+outward.y*extension],color);
+      function window(l,r,sill,head){
+        block(l-.07,r+.07,sill-.08,head+.08,0,.095,trim);
+        panel(l,r,sill,head,.10,glass);
+        panel(l+.04,r-.04,head-.26,head-.05,.104,0x566662);
+        for(const division of [.28,.50,.72]){
+          const bar=T.MathUtils.lerp(l,r,division);
+          panel(bar-.018,bar+.018,sill,head,.113,0x817d6d);
+        }
+        block(l-.12,r+.12,sill-.10,sill-.045,0,.18,0xa49b85);
+      }
+      const groundA=ground[i],groundB=ground[(i+1)%points.length];
+      quad(point(0,groundA-level-.06,.013),point(length,groundB-level-.06,.013),
+        point(length,groundB-level+.23,.013),point(0,groundA-level+.23,.013),0x7f7665);
+      const shop=i===shopEdge;
+      const storefrontLevel=Math.min(buildingLevel,heightAt(mid.x,mid.y));
+      const bays=Math.min(4,Math.max(1,Math.floor(length/(shop?3:3.5))));
+      const bay=length/bays;
+      for(let j=0;j<bays;j++){
+        const center=(j+.5)*bay;
+        level=buildingLevel;
+        if(height>4.5) window(center-.58,center+.58,3.19,4.32);
+        if(!shop){
+          const base=point(center,0,0);
+          level=Math.min(buildingLevel,heightAt(base[0],base[2]));
+          if(i===0&&j===0){
+            block(center-.52,center+.52,.04,2.15,0,.09,trim);
+            panel(center-.43,center+.43,.11,2.06,.102,0x544b40);
+            panel(center+.25,center+.34,.94,.99,.112,0xafa276);
+          }else window(center-.56,center+.56,.89,2.06);
+          continue;
+        }
+        level=storefrontLevel;
+        const l=j*bay+.23,r=(j+1)*bay-.23;
+        const stall=(Math.floor(Math.abs(a.x+a.y))+j)%5;
+        block(l-.09,r+.09,.05,2.36,0,.12,trim);
+        panel(l,r,.13,2.13,.125,stall===0?0x778382:0x242824);
+        if(stall===0){
+          for(let y=.20;y<2.10;y+=.13) panel(l,r,y,y+.024,.137,0x505e60);
+        }else{
+          panel(l+.12,r-.12,1.49,1.56,.137,0x756348);
+          for(let u=l+.23;u<r-.14;u+=.29){
+            const tin=stall===1?0xb4a363:0x8e815e;
+            panel(u,u+.14,1.56,1.77,.144,tin);
+          }
+          block(l+.08,r-.08,.14,stall===1?.77:.58,.12,.40,0x776349);
+        }
+        panel(l,r,2.18,2.32,.131,stall===1?0xb17730:0xc0b7a1);
+      }
+      if(shop){
+        level=storefrontLevel;
+        const nearest=roadNear(mid.x,mid.y);
+        const depth=Math.min(1.55,nearest.distance-nearest.width-.45);
+        if(depth<.55) continue;
+        const canopy=Math.floor(Math.abs(a.x))%3===0?0x448690:0x828f8d;
+        quad(point(.06,2.67,0),point(length-.06,2.67,0),
+          point(length-.06,2.40,depth),point(.06,2.40,depth),canopy,along);
+        panel(.06,length-.06,2.33,2.40,depth,canopy);
+        for(const edge of [.18,length-.18]){
+          const foot=point(edge,0,depth-.11);
+          const ground=heightAt(foot[0],foot[2])-level;
+          block(edge-.032,edge+.032,ground,2.34,depth-.15,depth-.07,0x655b4d);
+        }
+        // Orange displays sit under selected awnings, set back from the road.
+        if(depth>1.05 && length>4 && Math.floor(Math.abs(a.x+a.y))%3===0){
+          const l=length*.22,r=Math.min(length-.38,l+1.53);
+          const foot=point((l+r)/2,0,.72);
+          const ground=heightAt(foot[0],foot[2])-level;
+          const top=ground+.66;
+          block(l,r,ground,top,.43,.96,0x3c6558);
+          for(let y=ground+.12;y<top;y+=.12) panel(l+.03,r-.03,y,y+.019,.965,0x263f36);
+          for(let u=l+.10;u<r-.07;u+=.16){
+            for(let row=0;row<3;row++){
+              const d=.53+row*.14;
+              const y=top+(row===1?.075:0);
+              const fruit=(Math.round(u*20)+row)%3===0?0xe6a037:0xcb7925;
+              triangle(point(u-.068,y,d),point(u,y,d+.067),point(u,y+.13,d),fruit);
+              triangle(point(u,y,d+.067),point(u+.068,y,d),point(u,y+.13,d),fruit);
+              triangle(point(u+.068,y,d),point(u,y,d-.065),point(u,y+.13,d),fruit);
+              triangle(point(u,y,d-.065),point(u-.068,y,d),point(u,y+.13,d),fruit);
+            }
+          }
+        }
       }
     }
     // Split roof triangles along the ridge so irregular mapped footprints retain their shape.
@@ -114,7 +209,7 @@ export function buildChisapani({scene,footprints,heightAt,roadNear,random}){
         }
         const roofPoint=p=>[p.x,roofY(p)+.025,p.y];
         for(let i=1;i<clipped.length-1;i++){
-          triangle(roofPoint(clipped[0]),roofPoint(clipped[i]),roofPoint(clipped[i+1]),roof);
+          triangle(roofPoint(clipped[0]),roofPoint(clipped[i]),roofPoint(clipped[i+1]),roof,roofHeight>.1?axis:null);
         }
       }
     }
@@ -123,10 +218,39 @@ export function buildChisapani({scene,footprints,heightAt,roadNear,random}){
   const geometry=new T.BufferGeometry();
   geometry.setAttribute('position',new T.Float32BufferAttribute(positions,3));
   geometry.setAttribute('color',new T.Float32BufferAttribute(colors,3));
+  geometry.setAttribute('surface',new T.Float32BufferAttribute(surfaces,2));
   geometry.computeVertexNormals();
-  const buildings=new T.Mesh(geometry,new T.MeshStandardMaterial({
-    vertexColors:true,roughness:.94,side:T.DoubleSide
-  }));
+  const material=new T.MeshStandardMaterial({
+    vertexColors:true,roughness:.89,side:T.DoubleSide
+  });
+  material.onBeforeCompile=shader=>{
+    shader.vertexShader=shader.vertexShader
+      .replace('#include <common>',`#include <common>
+        attribute vec2 surface;
+        varying vec2 vSurface;
+        varying vec3 vTownPosition;`)
+      .replace('#include <begin_vertex>',`#include <begin_vertex>
+        vSurface=surface;
+        vTownPosition=position;`);
+    shader.fragmentShader=shader.fragmentShader
+      .replace('#include <common>',`#include <common>
+        varying vec2 vSurface;
+        varying vec3 vTownPosition;
+        float townNoise(vec3 p){
+          vec3 cell=floor(p), f=fract(p);
+          f=f*f*(3.0-2.0*f);
+          vec4 corners=dot(cell,vec3(1.0,57.0,113.0))+vec4(0.0,57.0,113.0,170.0);
+          vec4 x=mix(fract(sin(corners)*43758.5453),fract(sin(corners+1.0)*43758.5453),f.x);
+          return mix(mix(x.x,x.y,f.y),mix(x.z,x.w,f.y),f.z);
+        }`)
+      .replace('#include <color_fragment>',`#include <color_fragment>
+        float grain=townNoise(vTownPosition*19.0)-0.5;
+        float stains=townNoise(vTownPosition*vec3(2.6,0.65,2.6))-0.5;
+        float ribs=sin(vSurface.x*40.0);
+        float ribVisibility=1.0-smoothstep(0.03,0.14,fwidth(vSurface.x));
+        diffuseColor.rgb*=1.0+0.14*grain+0.25*stains+0.16*ribs*ribVisibility*vSurface.y;`);
+  };
+  const buildings=new T.Mesh(geometry,material);
   buildings.castShadow=buildings.receiveShadow=true;
   scene.add(buildings);
   return (x,z)=>{
