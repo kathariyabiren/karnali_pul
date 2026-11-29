@@ -1,0 +1,617 @@
+import * as T from 'three';
+
+const $ = selector => document.querySelector(selector);
+const scene = new T.Scene();
+const bridge = new T.Group();
+scene.add(bridge);
+const camera = new T.PerspectiveCamera(61, 1, 0.1, 12000);
+const renderer = new T.WebGLRenderer({antialias:true});
+renderer.setPixelRatio(Math.min(devicePixelRatio, 1.75));
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = T.PCFSoftShadowMap;
+renderer.outputColorSpace = T.SRGBColorSpace;
+renderer.toneMapping = T.ACESFilmicToneMapping;
+$('#world').append(renderer.domElement);
+const canvas = renderer.domElement;
+scene.fog = new T.FogExp2(0xa9bcc9, .00037);
+
+const sunDirection = new T.Vector3(-.64,.49,.59).normalize();
+const sun = new T.DirectionalLight(0xffdfb4, 2.55);
+sun.castShadow = true;
+sun.shadow.mapSize.set(2048,2048);
+sun.shadow.camera.near=1;
+sun.shadow.camera.far=530;
+sun.shadow.normalBias=.06;
+scene.add(sun.target);
+scene.add(sun, new T.HemisphereLight(0xc5dcf6, 0x82755c, 1.36));
+
+const sky = new T.Mesh(new T.SphereGeometry(10500,40,24),new T.ShaderMaterial({
+  side:T.BackSide, depthWrite:false,
+  uniforms:{sun:{value:sunDirection}},
+  vertexShader:`varying vec3 ray;
+    void main(){ray=position;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}`,
+  fragmentShader:`varying vec3 ray;uniform vec3 sun;
+    void main(){
+      vec3 d=normalize(ray);
+      vec3 color=mix(vec3(.62,.73,.81),vec3(.18,.38,.64),pow(max(d.y,0.),.65));
+      float glow=max(dot(d,sun),0.);
+      color+=vec3(.53,.32,.12)*pow(glow,18.);
+      color+=vec3(2.,1.6,1.)*smoothstep(.9992,.9997,glow);
+      float clouds=sin(d.x*20.+d.z*7.)*sin(d.z*28.-d.y*17.)+.42*sin(d.x*47.+d.z*52.);
+      color=mix(color,vec3(.82,.87,.83),smoothstep(.68,1.15,clouds)*smoothstep(.07,.23,d.y)*.18);
+      gl_FragColor=vec4(color,1.);
+      #include <colorspace_fragment>
+    }`
+}));
+scene.add(sky);
+
+let seed=4145;
+function random(){
+  seed=(Math.imul(seed,1664525)+1013904223)>>>0;
+  return seed/4294967296;
+}
+const clamp = T.MathUtils.clamp;
+const xStart=-325, xEnd=175, deck=23;
+const deckWidth=11.30, trussOffset=5, pedestrianRail=4.65, trafficRail=3.65;
+// Stage 4 profile shows a 300 m vertical curve connecting ±1.5% grades.
+function grade(x){
+  const curveX=clamp(x,-150,150);
+  return deck-.00005*curveX*curveX-.015*Math.abs(x-curveX);
+}
+const deckSurface=(x,z)=>grade(x)-.015*Math.abs(z);
+const material = (color, extra) => new T.MeshStandardMaterial({color,...extra});
+const cube = new T.BoxGeometry();
+const concrete = material(0x9e9a86);
+const steel = material(0x718174,{metalness:.35,roughness:.55});
+const rail = material(0x777d72,{metalness:.28});
+const stay = material(0xa6a6a0,{metalness:.25});
+const joint = material(0x504d45);
+const towerSeam = material(0x566960);
+const marker = material(0xb45634);
+const markerShape = new T.SphereGeometry(1,10,7);
+const lamp = material(0x676d64);
+const batches = new Map();
+const dummy = new T.Object3D();
+function piece(geometry, surface, x,y,z,w,h,d, rotation){
+  dummy.position.set(x,y,z);
+  dummy.scale.set(w,h,d);
+  dummy.quaternion.copy(rotation ?? identity);
+  dummy.updateMatrix();
+  if(!batches.has(surface)) batches.set(surface,new Map());
+  const shapes=batches.get(surface);
+  if(!shapes.has(geometry)) shapes.set(geometry,[]);
+  shapes.get(geometry).push(dummy.matrix.clone());
+}
+const identity = new T.Quaternion();
+function box(surface,x,y,z,w,h,d){
+  piece(cube,surface,x,y,z,w,h,d);
+}
+const cylinder = new T.CylinderGeometry(1,1,1,8);
+const up = new T.Vector3(0,1,0);
+function beam(surface,a,b,width,round=false){
+  const delta=new T.Vector3(...b).sub(new T.Vector3(...a));
+  const center=new T.Vector3(...a).addScaledVector(delta,.5);
+  const length=delta.length();
+  const q=new T.Quaternion().setFromUnitVectors(up,delta.normalize());
+  piece(round?cylinder:cube,surface,...center,width,length,width,q);
+}
+function roadTexture(){
+  const image=document.createElement('canvas');
+  image.width=512;
+  image.height=256;
+  const ctx=image.getContext('2d');
+  const pixels=ctx.createImageData(image.width,image.height);
+  for(let y=0;y<image.height;y++){
+    for(let x=0;x<image.width;x++){
+      const i=(y*image.width+x)*4;
+      const mottling=7*Math.sin(x*.061+Math.sin(y*.035)*3)+4*Math.sin(y*.174-x*.117);
+      const grit=(random()-.5)*24+(random()<.037?random()*35:0);
+      const wheelWear=[.19,.36,.64,.81].reduce((value, lane)=>
+        value+10*Math.exp(-(((y/image.height-lane)/.034)**2)),0);
+      const gray=119+mottling+grit-wheelWear;
+      pixels.data.set([gray,gray*.96,gray*.89,255],i);
+    }
+  }
+  ctx.putImageData(pixels,0,0);
+  const texture=new T.CanvasTexture(image);
+  texture.colorSpace=T.SRGBColorSpace;
+  texture.wrapS=texture.wrapT=T.RepeatWrapping;
+  texture.repeat.set(42,1);
+  texture.anisotropy=Math.min(8,renderer.capabilities.getMaxAnisotropy());
+  return texture;
+}
+// Kawasaki as-built typical section and truss elevation (parts 3 and 4).
+function deckStrip(start,end,left,right,surface,offset=0,downward=false){
+  const geometry=new T.PlaneGeometry(1,1,Math.ceil((end-start)/2.5),1);
+  const positions=geometry.attributes.position, uv=geometry.attributes.uv;
+  for(let index=0;index<positions.count;index++){
+    const x=T.MathUtils.lerp(start,end,uv.getX(index));
+    const z=T.MathUtils.lerp(left,right,downward?uv.getY(index):1-uv.getY(index));
+    positions.setXYZ(index,x,deckSurface(x,z)+offset,z);
+    if(surface.map) uv.setY(index,(trafficRail-z)/(2*trafficRail));
+  }
+  geometry.computeVertexNormals();
+  const mesh=new T.Mesh(geometry,surface);
+  mesh.receiveShadow=true;
+  bridge.add(mesh);
+}
+const roadway=material(0xffffff,{map:roadTexture()});
+const slabEdge=deckWidth/2;
+deckStrip(xStart-36,xEnd+36,-trafficRail,0,roadway);
+deckStrip(xStart-36,xEnd+36,0,trafficRail,roadway);
+deckStrip(xStart,xEnd,-slabEdge,-trafficRail,concrete);
+deckStrip(xStart,xEnd,trafficRail,slabEdge,concrete);
+deckStrip(xStart,xEnd,-slabEdge,0,concrete,-.225,true);
+deckStrip(xStart,xEnd,0,slabEdge,concrete,-.225,true);
+for(const x of [xStart,xEnd-1]){
+  for(const side of [-1,1]){
+    const edge=side*slabEdge;
+    const q=new T.Quaternion().setFromAxisAngle(new T.Vector3(1,0,0),-side*.015);
+    piece(cube,joint,x,deckSurface(x,edge/2)+.002,edge/2,.13,.013,slabEdge,q);
+  }
+}
+const topChord=-.48, bottomChord=topChord-3;
+function alongDeck(surface,x,next,z,offset,width,round=false){
+  beam(surface,[x,deckSurface(x,z)+offset,z],[next,deckSurface(next,z)+offset,z],width,round);
+}
+function taperedBox(stations,side){
+  const points=[], indices=[];
+  for(const [height,center,length,width] of stations){
+    const z=side*center;
+    points.push(-length/2,deck+height,z-width/2, length/2,deck+height,z-width/2,
+                 length/2,deck+height,z+width/2,-length/2,deck+height,z+width/2);
+  }
+  for(let layer=0;layer<stations.length-1;layer++){
+    for(let edge=0;edge<4;edge++){
+      const a=layer*4+edge,b=layer*4+(edge+1)%4;
+      indices.push(a,a+4,b,b,a+4,b+4);
+    }
+  }
+  const cap=(stations.length-1)*4;
+  indices.push(0,1,2,0,2,3,cap,cap+2,cap+1,cap,cap+3,cap+2);
+  const geometry=new T.BufferGeometry();
+  geometry.setAttribute('position',new T.Float32BufferAttribute(points,3));
+  geometry.setIndex(indices);
+  const faces=geometry.toNonIndexed();
+  geometry.dispose();
+  faces.computeVertexNormals();
+  const mesh=new T.Mesh(faces,steel);
+  mesh.castShadow=mesh.receiveShadow=true;
+  bridge.add(mesh);
+}
+// Transverse view, part 5 page 15. The upper anchorage legs are
+// nearly vertical above the upper portal beam.
+function towerOffset(height){
+  return height<91?7.42-.0244*height:5.1996-.01275*(height-91);
+}
+for(const side of [-1,1]){
+  const edge=side*trussOffset;
+  const walkRail=side*pedestrianRail, roadRail=side*trafficRail;
+  for(let x=xStart;x<xEnd;x+=5){
+    const next=x+5;
+    for(const h of [.37,.80,1.23]) alongDeck(rail,x,next,walkRail,h,.037,true);
+    alongDeck(rail,x,next,roadRail,.38,.065,true);
+    alongDeck(concrete,x,next,side*slabEdge,-.11,.225);
+    alongDeck(steel,x,next,edge,bottomChord,.34);
+    // The final upper chord turns down into the intermediate chord at PP99.
+    if(x<170) alongDeck(steel,x,next,edge,topChord,.34);
+    const lowAtStart=(x-xStart)%10===0;
+    const y0=lowAtStart?bottomChord:topChord, y1=lowAtStart?topChord:bottomChord;
+    beam(steel,[x,grade(x)+y0,edge],[next,grade(next)+y1,edge],.22);
+    beam(steel,[x,grade(x)+bottomChord,edge],[x,grade(x)+topChord,edge],.18);
+    box(steel,x,grade(x)+topChord,edge,.50,.41,.38);
+    box(steel,x,grade(x)+bottomChord,edge,.50,.40,.38);
+  }
+  for(let x=xStart;x<=xEnd;x+=2.5){
+    box(rail,x,deckSurface(x,walkRail)+.65,walkRail,.11,1.30,.13);
+    box(rail,x,deckSurface(x,roadRail)+.20,roadRail,.11,.40,.11);
+    box(joint,x,deckSurface(x,walkRail)+.010,walkRail,.21,.02,.21);
+  }
+
+  // Transverse and longitudinal tower views, part 5 page 15. The scanned
+  // linework supplies the leg and crossbeam proportions.
+  const stations=[
+    [-5,towerOffset(-5),4.4,4.1], [0,towerOffset(0),4.75,4.30], [18,towerOffset(18),4.0,3.98],
+    [43,towerOffset(43),3.75,3.63], [86,towerOffset(86),3.55,3.36],
+    [92,towerOffset(92),6.40,3.32], [116,towerOffset(116),6.40,3.32],
+    [120,towerOffset(120),5.80,3.21]
+  ];
+  taperedBox(stations,side);
+  for(let h=10;h<119;h+=10){
+    box(towerSeam,0,deck+h,side*(towerOffset(h)+1.7),h>=92?6.36:3.68,.038,.045);
+  }
+
+  // Appendix I gives deck offsets. Tower levels follow the as-built fan.
+  const spans=[
+    [-10,-30,-50,-70,-90,-110,-130,-150,-170,-190,-210,-230,-250,-270,-290],
+    [10,30,50,70,90,110,130,150,160,161.67,163.33,165,166.67,168.33,170]
+  ];
+  for(const anchors of spans){
+    anchors.forEach((x,index)=>{
+      const h=88.5+index*1.72;
+      const housingDepth=T.MathUtils.lerp(3.55,6.40,clamp((h-86)/6,0,1));
+      const top=[Math.sign(x)*housingDepth/2,deck+h,side*towerOffset(h)];
+      const foot=[x,deckSurface(x,edge)+.62,edge];
+      const diameter=.083+index*.0036+(x>=160?.023:0);
+      beam(stay,top,foot,diameter*.5,true);
+      const socket=new T.Vector3(...foot).lerp(new T.Vector3(...top),2.25/Math.hypot(x,h));
+      beam(steel,foot,[...socket],.17,true);
+      box(steel,x,foot[1]-.29,edge,.57,.76,.42);
+      if(index===14){
+        const bead=top.map((value,axis)=>T.MathUtils.lerp(value,foot[axis],.105));
+        piece(markerShape,marker,...bead,.457,.457,.457);
+      }
+    });
+  }
+  for(const x of [-318,166]){
+    const y=grade(x);
+    beam(lamp,[x,y,side*5.3],[x,y+6,side*5.3],.075,true);
+    beam(lamp,[x,y+6,side*5.3],[x,y+6.42,side*4.30],.055,true);
+    box(lamp,x,y+6.40,side*4.18,.28,.12,.47);
+  }
+}
+// Part 3 page 11 shows the two longitudinal stringers between the trusses.
+for(const z of [-1.65,1.65]){
+  for(let x=xStart;x<xEnd;x+=5){
+    const next=x+5;
+    const rotation=new T.Quaternion().setFromAxisAngle(new T.Vector3(0,0,1),
+      Math.atan2(grade(next)-grade(x),next-x));
+    piece(cube,towerSeam,x+2.5,deckSurface(x+2.5,z)-.47,z,5,.49,.21,rotation);
+  }
+}
+for(let x=xStart;x<=xEnd;x+=5){
+  const y=grade(x);
+  box(steel,x,y-.61,0,.24,.77,2*trussOffset);
+  box(steel,x,y+bottomChord,0,.20,.23,2*trussOffset);
+  for(const side of [-1,1]){
+    beam(steel,[x,y-.99,side*4.22],[x,y+bottomChord+.24,side*.70],.19);
+    box(steel,x,y+bottomChord+.16,side*.73,.27,.36,.66);
+    box(steel,x,y-.99,side*4.22,.28,.33,.49);
+    if(x<xEnd){
+      beam(steel,[x,y+bottomChord,side*trussOffset],
+        [x+2.5,grade(x+2.5)+bottomChord,0],.14);
+      beam(steel,[x+2.5,grade(x+2.5)+bottomChord,0],
+        [x+5,grade(x+5)+bottomChord,side*trussOffset],.14);
+    }
+  }
+}
+// Part 3 pages 16 and 20 and part 2 page 1. The east anchor
+// truss gains a second, 3.6 m tier from PP95 through PP99.
+const deepChord=bottomChord-3.6;
+for(const side of [-1,1]){
+  const z=side*trussOffset;
+  beam(steel,[150,grade(150)+bottomChord,z],[155,grade(155)+deepChord,z],.29);
+  for(let x=155;x<=175;x+=5){
+    const base=[x,grade(x)+deepChord,z];
+    const mid=[x,grade(x)+bottomChord,z];
+    beam(steel,base,mid,.29);
+    if(x===175) continue;
+    const next=x+5, highAtStart=(x-155)%10===0;
+    alongDeck(steel,x,next,z,deepChord,.37);
+    beam(steel,highAtStart?mid:base,
+      [next,grade(next)+(highAtStart?deepChord:bottomChord),z],.27);
+  }
+}
+for(let x=155;x<=175;x+=5){
+  box(steel,x,grade(x)+deepChord,0,.30,.31,2*trussOffset);
+}
+for(const [top,bottom,length] of [[91.5,87.0,3.55],[45.7,39.7,3.78]]){
+  const height=(top+bottom)/2;
+  box(steel,0,deck+height,0,length,top-bottom,towerOffset(height)*2);
+}
+const upperTie=-.62, lowerTie=-3.29;
+box(steel,0,deck+upperTie,0,3.55,.46,towerOffset(upperTie)*2);
+box(steel,0,deck+lowerTie,0,3.55,.46,towerOffset(lowerTie)*2);
+for(const side of [-1,1]){
+  beam(steel,[0,deck+upperTie,side*towerOffset(upperTie)],[0,deck+lowerTie,0],.27);
+}
+box(concrete,0,(deck-7)/2,0,8.4,deck-1,19.0);
+box(concrete,0,-2,0,13,4,22);
+for(const x of [xStart,xEnd]){
+  const y=grade(x);
+  box(concrete,x+Math.sign(x)*3.55,(y-3)/2,0,7.5,y-3,13);
+}
+
+for(const [surface,shapes] of batches){
+  for(const [shape,matrices] of shapes){
+    const mesh=new T.InstancedMesh(shape,surface,matrices.length);
+    matrices.forEach((matrix,index)=>mesh.setMatrixAt(index,matrix));
+    mesh.castShadow=surface===steel||surface===stay||surface===rail||surface===concrete;
+    mesh.receiveShadow=mesh.castShadow;
+    bridge.add(mesh);
+  }
+}
+batches.clear();
+
+const comparison=new URLSearchParams(location.search).get('drawing');
+if(comparison){
+  const {showDrawingView}=await import('./drawing-view.js');
+  showDrawingView({scene,bridge,renderer,view:comparison,deck,deckSurface,grade,deckWidth,bottomChord});
+}else{
+  await runWalkthrough();
+}
+
+async function runWalkthrough(){
+  // The DEM and satellite mosaic share a Web Mercator grid. Use ground
+  // metres at Chisapani and rotate the grid into the deck's local axes.
+  const gridWidth=1024, gridHeight=1280, sampleStep=4;
+  const columns=gridWidth/sampleStep, rows=gridHeight/sampleStep;
+  const latitude=28.64042, longitude=81.28458;
+  const radians=latitude*Math.PI/180;
+  const tileCount=2**14;
+  const pixelMeters=2*Math.PI*6378137*Math.cos(radians)/(tileCount*256);
+  const originU=((longitude+180)/360*tileCount-11890)*256;
+  const originV=((1-Math.asinh(Math.tan(radians))/Math.PI)/2*tileCount-6828)*256;
+  const axisEast=.750/Math.hypot(.750,.661), axisSouth=.661/Math.hypot(.750,.661);
+  const waterLevel=z=>2-z*.0027;
+  const asset=name=>new URL('./terrain/'+name,import.meta.url);
+  const textureLoader=new T.TextureLoader();
+  const [heightBytes,satellite,waterMask]=await Promise.all([
+    fetch(asset('chisapani-elevation.f32')).then(response=>{
+      if(!response.ok) throw new Error('Unable to read Chisapani elevation');
+      return response.arrayBuffer();
+    }),
+    textureLoader.loadAsync(asset('chisapani-sentinel.jpg').href),
+    textureLoader.loadAsync(asset('chisapani-water.png').href)
+  ]);
+  if(heightBytes.byteLength!==columns*rows*4) throw new Error('Invalid Chisapani elevation grid');
+  const heightGrid=new DataView(heightBytes);
+  satellite.colorSpace=T.SRGBColorSpace;
+  satellite.anisotropy=Math.min(8,renderer.capabilities.getMaxAnisotropy());
+  const raster=document.createElement('canvas');
+  raster.width=gridWidth;
+  raster.height=gridHeight;
+  const ctx=raster.getContext('2d',{willReadFrequently:true});
+  ctx.drawImage(waterMask.image,0,0);
+  const maskPixels=ctx.getImageData(0,0,gridWidth,gridHeight).data;
+  ctx.drawImage(satellite.image,0,0);
+  const landPixels=ctx.getImageData(0,0,gridWidth,gridHeight).data;
+  function pixelIndex(u,v){
+    return 4*(Math.round(clamp(v,0,gridHeight-1))*gridWidth+Math.round(clamp(u,0,gridWidth-1)));
+  }
+  function elevation(u,v){
+    const column=clamp(u/sampleStep,0,columns-1);
+    const row=clamp(v/sampleStep,0,rows-1);
+    const i=Math.min(Math.floor(column),columns-2);
+    const j=Math.min(Math.floor(row),rows-2);
+    const sample=(col,r)=>heightGrid.getFloat32((r*columns+col)*4,true);
+    return T.MathUtils.lerp(
+      T.MathUtils.lerp(sample(i,j),sample(i+1,j),column-i),
+      T.MathUtils.lerp(sample(i,j+1),sample(i+1,j+1),column-i),row-j)-196;
+  }
+  function ground(u,v,x,z){
+    const y=elevation(u,v);
+    const wet=maskPixels[pixelIndex(u,v)]/255;
+    const channel=T.MathUtils.lerp(y,Math.min(y,waterLevel(z)-1.8),wet);
+    // A coarse DEM can put individual triangles above the road surface.
+    // Reserve clearance across a full grid cell on either side of the deck.
+    const corridorX=T.MathUtils.smoothstep(x,xStart-86,xStart-62)*
+      (1-T.MathUtils.smoothstep(x,xEnd+62,xEnd+86));
+    const corridorZ=1-T.MathUtils.smoothstep(Math.abs(z),42,68);
+    const cleared=T.MathUtils.lerp(channel,Math.min(channel,grade(x)-.55),corridorX*corridorZ);
+    if(x>xStart+22&&x<xEnd-22) return cleared;
+    const atApproach=Math.max(Math.exp(-(((x-xStart)/32)**2)),Math.exp(-(((x-xEnd)/32)**2)));
+    const roadBlend=atApproach*Math.exp(-((z/13)**4));
+    return T.MathUtils.lerp(cleared,grade(x)-.35,roadBlend);
+  }
+  const geo=new T.PlaneGeometry(1,1,columns-1,rows-1);
+  const vertices=geo.attributes.position, uv=geo.attributes.uv;
+  for(let row=0;row<rows;row++){
+    for(let col=0;col<columns;col++){
+      const u=col*sampleStep+.5, v=row*sampleStep+.5;
+      const east=(u-originU)*pixelMeters, south=(v-originV)*pixelMeters;
+      const x=east*axisEast+south*axisSouth, z=-east*axisSouth+south*axisEast;
+      const index=row*columns+col;
+      vertices.setXYZ(index,x,ground(u,v,x,z),z);
+      uv.setXY(index,u/gridWidth,1-v/gridHeight);
+    }
+  }
+  geo.computeVertexNormals();
+  const terrain=new T.Mesh(geo,material(0xffffff,{map:satellite,roughness:1}));
+  terrain.receiveShadow=true;
+  scene.add(terrain);
+
+  // Add canopy depth near the crossing using vegetation pixels in the mosaic.
+  const crown=new T.IcosahedronGeometry(1,0);
+  const leaves=[0x293e22,0x344b2c,0x45572c,0x52603a].map(color=>material(color,{flatShading:true}));
+  for(let i=0;i<22000;i++){
+    const x=(random()-.5)*2500, z=(random()-.5)*2900;
+    if(Math.abs(z)<13&&x>xStart-40&&x<xEnd+40) continue;
+    const u=originU+(x*axisEast-z*axisSouth)/pixelMeters;
+    const v=originV+(x*axisSouth+z*axisEast)/pixelMeters;
+    const index=pixelIndex(u,v);
+    const red=landPixels[index], green=landPixels[index+1], blue=landPixels[index+2];
+    const y=ground(u,v,x,z);
+    if(green<red+7||green<blue+12||green>118||maskPixels[index]>40||y<waterLevel(z)+6) continue;
+    const size=1.2+random()*3.0;
+    piece(crown,leaves[i%leaves.length],x,y+size*.60,z,size,size*1.08,size*.86);
+  }
+  for(const [surface,shapes] of batches){
+    for(const [shape,matrices] of shapes){
+      const mesh=new T.InstancedMesh(shape,surface,matrices.length);
+      matrices.forEach((matrix,index)=>mesh.setMatrixAt(index,matrix));
+      mesh.castShadow=surface===steel||surface===stay||surface===rail||surface===concrete;
+      mesh.receiveShadow=mesh.castShadow;
+      scene.add(mesh);
+    }
+  }
+
+  const river=new T.Mesh(new T.PlaneGeometry(9600,11000,1,1),new T.ShaderMaterial({
+    uniforms:{
+      time:{value:0},sun:{value:sunDirection}, channelMask:{value:waterMask},
+      origin:{value:new T.Vector2(originU,originV)}, invPixelMeters:{value:1/pixelMeters},
+      axis:{value:new T.Vector2(axisEast,axisSouth)}
+    },
+    vertexShader:`varying vec3 point;
+      void main(){point=(modelMatrix*vec4(position,1.)).xyz;point.y=2.-point.z*.0027;gl_Position=projectionMatrix*viewMatrix*vec4(point,1.);}`,
+    fragmentShader:`varying vec3 point;uniform float time;uniform vec3 sun;
+      uniform sampler2D channelMask;uniform vec2 origin;uniform float invPixelMeters;uniform vec2 axis;
+      float hash(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}
+      float noise(vec2 p){
+        vec2 i=floor(p), f=fract(p);
+        f=f*f*(3.-2.*f);
+        return mix(mix(hash(i),hash(i+vec2(1.,0.)),f.x),
+                   mix(hash(i+vec2(0.,1.)),hash(i+vec2(1.,1.)),f.x),f.y);
+      }
+      float waves(vec2 p){
+        p=vec2(p.x*.42,p.y*.92-time*.81);
+        float warp=noise(p*.17+vec2(0.,time*.09));
+        return noise(p+warp*2.)*.72+noise(p*1.94+warp)*.28;
+      }
+      void main(){
+        vec2 p=point.xz;
+        vec2 tilePosition=origin+vec2(axis.x*p.x-axis.y*p.y,axis.y*p.x+axis.x*p.y)*invPixelMeters;
+        vec2 uv=tilePosition/vec2(1024.,1280.);
+        if(any(lessThan(uv,vec2(0.)))||any(greaterThan(uv,vec2(1.)))) discard;
+        if(texture2D(channelMask,vec2(uv.x,1.-uv.y)).r<.54) discard;
+        float dist=length(cameraPosition-point);
+        float wave=waves(p);
+        float strength=mix(.24,.10,smoothstep(25.,250.,dist));
+        vec3 n=normalize(vec3(wave-waves(p+vec2(.35,0.)),1.,wave-waves(p+vec2(0.,.35)))*vec3(strength,1.,strength));
+        vec3 view=normalize(cameraPosition-point);
+        float fresnel=pow(1.-max(dot(view,n),0.),4.);
+        float current=noise(vec2(p.x*.087,p.y*.021-time*.04));
+        vec3 color=mix(vec3(.042,.17,.142),vec3(.094,.238,.218),current);
+        color=mix(color,vec3(.38,.51,.57),fresnel*.72);
+        color+=vec3(.075,.10,.094)*(wave-.5)*(1.-smoothstep(80.,450.,dist));
+        float glint=pow(max(dot(reflect(-sun,n),view),0.),112.);
+        color+=glint*vec3(.8,.57,.28);
+        color=mix(color,vec3(.40,.51,.59),1.-exp(-dist*dist*.00000047));
+        gl_FragColor=vec4(color,1.);
+        #include <colorspace_fragment>
+      }`
+  }));
+  river.rotation.x=-Math.PI/2;
+
+  scene.add(river);
+
+  const stops=[
+    {x:-321,z:0,yaw:-Math.PI/2,pitch:.03},
+    {x:-151,z:-4.35,yaw:.66,pitch:-.13},
+    {x:-21,z:0,yaw:-Math.PI/2,pitch:.65},
+    {x:171,z:0,yaw:Math.PI/2,pitch:.07}
+  ];
+  const keys=new Set();
+  const movementKeys=['KeyW','KeyA','KeyS','KeyD','ArrowUp','ArrowDown','ArrowLeft','ArrowRight','ShiftLeft','ShiftRight'];
+  const touchDevice=matchMedia('(pointer:coarse)').matches;
+  const intro=$('#intro'), route=$('#route'), controlText=$('#controls'), overview=$('#overview');
+  const motion=matchMedia('(prefers-reduced-motion:reduce)');
+  let walking=false, drag=null, yaw=0, pitch=0, elapsed=0;
+  const viewer=new T.Vector3();
+  camera.rotation.order='YXZ';
+  if(touchDevice) controlText.textContent='Hold a direction to walk · Drag to look';
+  function jump(index){
+    const stop=stops[index];
+    viewer.set(stop.x,deckSurface(stop.x,stop.z)+1.72,stop.z);
+    yaw=stop.yaw;
+    pitch=stop.pitch;
+    keys.clear();
+  }
+  function setWalking(on){
+    walking=on;
+    document.body.classList.toggle('walking',on);
+    intro.hidden=on;
+    route.hidden=overview.hidden=controlText.hidden=$('#reticle').hidden=!on;
+    $('#touch').hidden=!on||!touchDevice;
+    keys.clear();
+    drag=null;
+    if(on) canvas.focus();
+    else $('#start').focus();
+  }
+  $('#start').addEventListener('click',()=>{jump(0);setWalking(true);});
+  overview.addEventListener('click',()=>setWalking(false));
+  document.querySelectorAll('[data-stop]').forEach(button=>{
+    button.addEventListener('click',()=>{jump(Number(button.dataset.stop));canvas.focus();});
+  });
+  canvas.tabIndex=-1;
+  canvas.addEventListener('pointerdown',event=>{
+    if(!walking||event.button!==0||drag) return;
+    canvas.setPointerCapture(event.pointerId);
+    drag={id:event.pointerId,x:event.clientX,y:event.clientY};
+  });
+  canvas.addEventListener('pointermove',event=>{
+    if(drag?.id!==event.pointerId) return;
+    yaw-=(event.clientX-drag.x)*.0042;
+    pitch=clamp(pitch-(event.clientY-drag.y)*.0042,-1.48,1.48);
+    drag.x=event.clientX;
+    drag.y=event.clientY;
+  });
+  canvas.addEventListener('lostpointercapture',()=>{drag=null;});
+  document.querySelectorAll('[data-key]').forEach(button=>{
+    const key=button.dataset.key;
+    button.addEventListener('pointerdown',event=>{
+      button.setPointerCapture(event.pointerId);
+      keys.add(key);
+    });
+    button.addEventListener('lostpointercapture',()=>keys.delete(key));
+  });
+  window.addEventListener('keydown',event=>{
+    if(!walking) return;
+    if(event.code==='Escape') setWalking(false);
+    if(movementKeys.includes(event.code)){
+      event.preventDefault();
+      keys.add(event.code);
+    }
+  });
+  window.addEventListener('keyup',event=>keys.delete(event.code));
+  window.addEventListener('blur',()=>{keys.clear();drag=null;});
+  function resize(){
+    camera.aspect=innerWidth/innerHeight;
+    camera.fov=innerWidth<620?72:61;
+    camera.updateProjectionMatrix();
+    renderer.setSize(innerWidth,innerHeight);
+  }
+  window.addEventListener('resize',resize);
+  resize();
+
+  const held=(...options)=>Number(options.some(key=>keys.has(key)));
+  let last=performance.now(), stride=0;
+  let shadowWidth=0;
+  const shadowCenter=new T.Vector3();
+  function render(now){
+    const dt=Math.min(.05,(now-last)/1000);
+    last=now;
+    if(!motion.matches) elapsed+=dt;
+    river.material.uniforms.time.value=elapsed;
+    if(walking){
+      const forward=held('KeyW','ArrowUp')-held('KeyS','ArrowDown');
+      const lateral=held('KeyD')-held('KeyA');
+      yaw+=(held('ArrowLeft')-held('ArrowRight'))*dt*1.55;
+      const speed=held('ShiftLeft','ShiftRight')?10:3.8;
+      const step=dt*speed/Math.max(1,Math.hypot(forward,lateral));
+      viewer.x=clamp(viewer.x+(-Math.sin(yaw)*forward+Math.cos(yaw)*lateral)*step,xStart-11,xEnd+11);
+      viewer.z=clamp(viewer.z+(-Math.cos(yaw)*forward-Math.sin(yaw)*lateral)*step,-4.41,4.41);
+      camera.position.copy(viewer);
+      camera.position.y=deckSurface(viewer.x,viewer.z)+1.72;
+      if((forward||lateral)&&!motion.matches){
+        stride+=dt*speed*3;
+        camera.position.y+=Math.sin(stride)*.031;
+      }
+      camera.rotation.set(pitch,yaw,0);
+      const meters=clamp(Math.round(viewer.x-xStart),0,500);
+      $('#distance').textContent=meters+' / 500 m';
+      $('#position').style.left=(meters/5)+'%';
+    }else{
+      const narrow=camera.aspect<.8;
+      const drift=Math.sin(elapsed*.12)*9;
+      camera.position.set(narrow?-284:-235,138,narrow?302:275+drift);
+      camera.lookAt(narrow?-68:-106,32,0);
+      camera.translateX(narrow?0:-48);
+    }
+    const width=walking?44:310;
+    if(width!==shadowWidth){
+      Object.assign(sun.shadow.camera,{left:-width,right:width,top:width,bottom:-width});
+      sun.shadow.camera.updateProjectionMatrix();
+      shadowWidth=width;
+    }
+    shadowCenter.set(walking?Math.round(viewer.x/5)*5:-75,deck,0);
+    sun.target.position.copy(shadowCenter);
+    sun.position.copy(shadowCenter).addScaledVector(sunDirection,260);
+    sky.position.copy(camera.position);
+    renderer.render(scene,camera);
+  }
+  render(last);
+  renderer.setAnimationLoop(render);
+  $('#start').disabled=false;
+  $('#start').textContent='Start walking';
+}

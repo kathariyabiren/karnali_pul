@@ -1,0 +1,133 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Karnali Bridge Drawing Comparison</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#ecf0eb;color:#203129;font:1rem system-ui,sans-serif}
+main{max-width:1100px;margin:auto;padding:clamp(18px,4vw,48px)}
+a{color:#315f4b}h1{font:400 clamp(2rem,5vw,3.3rem)/1.1 Georgia,serif;margin:1rem 0 .5rem}
+nav{display:flex;flex-wrap:wrap;gap:8px;margin:1.25rem 0}
+button{font:inherit;color:inherit;background:#f6f8f4;border:1px solid #819187;padding:8px 12px;cursor:pointer}
+button[aria-pressed=true]{background:#244c3c;color:white;border-color:#244c3c}
+[hidden]{display:none!important}
+.controls{display:flex;flex-wrap:wrap;align-items:center;gap:12px;margin-bottom:16px}
+.controls label{display:flex;align-items:center;gap:8px}
+.controls input{accent-color:#a32036;width:clamp(105px,28vw,180px)}
+.controls output{min-width:3ch;font-variant-numeric:tabular-nums}
+.views{display:grid;grid-template-columns:1fr;gap:clamp(6px,2vw,22px)}
+.views[data-mode=side]{grid-template-columns:1fr 1fr}
+figure{margin:0;min-width:0;text-align:center}
+figcaption{font-size:clamp(.8rem,2.5vw,1rem);font-weight:650;padding:8px 0}
+.panel{position:relative;width:min(100%,calc(var(--aspect) * min(70vh,720px)));aspect-ratio:var(--aspect);margin:auto;background:#fff;outline:1px solid #bbc8bf}
+.panel img,.panel iframe{position:absolute;inset:0;display:block;width:100%;height:100%;border:0}
+#ink{pointer-events:none;opacity:.70}
+.scale-note{font-size:.875rem;color:#475d51;margin:12px 0 0;text-align:center}
+#difference{line-height:1.5}
+</style>
+</head>
+<body>
+<main>
+<a href="./">Back to the walkthrough</a>
+<h1>Karnali Bridge drawing comparison</h1>
+<p>Overlay the original as-built scans on the playable model at a shared scale after straightening the scans.</p>
+<nav aria-label="Drawing views">
+<button type="button" data-view="tower" aria-pressed="true">Tower front</button>
+<button type="button" data-view="profile" aria-pressed="false">Tower side</button>
+<button type="button" data-view="deck" aria-pressed="false">Deck section</button>
+<button type="button" data-view="anchor" aria-pressed="false">Bardiya anchor</button>
+</nav>
+<div class="controls">
+  <button type="button" id="side" aria-pressed="false">Side by side</button>
+  <label id="opacity-control" for="opacity">Drawing opacity
+    <input id="opacity" type="range" min="0" max="100" value="70">
+    <output id="opacity-value" for="opacity">70%</output>
+  </label>
+</div>
+<div class="views" data-mode="overlay" style="--aspect:0.22424242424242424">
+  <figure id="scan-pane" hidden>
+    <figcaption id="sheet">As-built drawing · Part 5, p. 15</figcaption>
+    <div class="panel"><img id="drawing" src="./drawings/tower.webp" alt="Original transverse tower elevation"></div>
+  </figure>
+  <figure>
+    <figcaption id="model-caption">As-built drawing in red over the 3D model</figcaption>
+    <div class="panel">
+      <iframe id="model" src="./index.html?drawing=tower" title="Registered orthographic view of the playable model"></iframe>
+      <img id="ink" src="./drawings/tower-ink.webp" alt="">
+    </div>
+  </figure>
+</div>
+<p id="scale-note" class="scale-note">Registered to the tower centerline and deck level using the 120 m tower height.</p>
+<p id="difference" aria-live="polite">Measured from the straightened scan: about 4.5 m deep at the upper crossbeam and 6.0 m at the lower one. The leg spacing and braced tie were adjusted to follow the transverse drawing.</p>
+<a href="https://dor.gov.np/home/publication/qrdc-standard-and-other-drawings/force/karnali-cable-stayed-bridge-ew-highway">Download the Department of Roads drawing set</a>
+</main>
+<script type="module">
+import {drawingViews} from './drawing-registration.js';
+
+const views={
+  tower:{
+    sheet:'5, p. 15',alt:'Original transverse tower elevation',
+    calibration:'Registered to the tower centerline and deck level using the 120 m tower height.',
+    changes:'Measured from the straightened scan: about 4.5 m deep at the upper crossbeam and 6.0 m at the lower one. The leg spacing and braced tie were adjusted to follow the transverse drawing.'
+  },
+  profile:{
+    sheet:'5, p. 15',alt:'Original longitudinal tower elevation',
+    calibration:'Registered to the tower centerline and deck level using the 120 m tower height.',
+    changes:'The overlay revealed a deeper anchor housing and lower cable exits. The shorter visible stay segments end at the model’s cut planes.'
+  },
+  deck:{
+    sheet:'3, p. 11',alt:'Original typical split deck cross-section',
+    calibration:'Registered to the deck crown using the 11.30 m overall slab width.',
+    changes:'The scan puts the floor-beam underside about 0.99 m below the crown. The floor beam, stringers, rail posts, and diagonal brace connections were adjusted. The sheet shows a split section, with different anchor hardware on its two halves.'
+  },
+  anchor:{
+    sheet:'3, p. 20',alt:'Original side elevation of the Bardiya anchor truss',
+    calibration:'Registered to the intermediate chord at PP97 using the 15 m distance from PP96 to PP99.',
+    changes:'The last upper chord now turns down into the intermediate chord, as shown on the drawing.'
+  }
+};
+
+const tabs=document.querySelectorAll('button[data-view]');
+const comparison=document.querySelector('.views');
+const ink=document.querySelector('#ink');
+const opacity=document.querySelector('#opacity');
+const side=document.querySelector('#side');
+
+opacity.addEventListener('input',()=>{
+  ink.style.opacity=Number(opacity.value)/100;
+  document.querySelector('#opacity-value').textContent=opacity.value+'%';
+});
+side.addEventListener('click',()=>{
+  const split=side.getAttribute('aria-pressed')!=='true';
+  side.setAttribute('aria-pressed',String(split));
+  comparison.dataset.mode=split?'side':'overlay';
+  ink.hidden=split;
+  document.querySelector('#scan-pane').hidden=!split;
+  document.querySelector('#opacity-control').hidden=split;
+  document.querySelector('#model-caption').textContent=split?'Playable model':'As-built drawing in red over the 3D model';
+});
+function selectView(view){
+  const {sheet,alt,calibration,changes}=views[view];
+  const {width,height}=drawingViews[view];
+  comparison.style.setProperty('--aspect',String(width/height));
+  document.querySelector('#sheet').textContent='As-built drawing · Part '+sheet;
+  const image=document.querySelector('#drawing');
+  image.src='./drawings/'+view+'.webp';
+  image.alt=alt;
+  ink.src='./drawings/'+view+'-ink.webp';
+  document.querySelector('#model').src='./index.html?drawing='+view;
+  document.querySelector('#scale-note').textContent=calibration;
+  document.querySelector('#difference').textContent=changes;
+}
+for(const button of tabs){
+  button.addEventListener('click',()=>{
+    if(button.getAttribute('aria-pressed')==='true') return;
+    for(const tab of tabs) tab.setAttribute('aria-pressed',String(tab===button));
+    selectView(button.dataset.view);
+  });
+}
+</script>
+</body>
+</html>

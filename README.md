@@ -1,0 +1,66 @@
+# Karnali Bridge Walk
+
+A first-person Three.js walkthrough of Karnali Bridge in Chisapani, Nepal. The scene pairs a drawing-based bridge model with measured terrain and satellite imagery.
+
+## Play locally
+
+From this folder, run:
+
+```sh
+python3 -m http.server 4173 --bind 127.0.0.1 --directory dist
+```
+
+Open http://127.0.0.1:4173/ in a WebGL-capable browser and choose **Start walking**. Three.js ships with the game, so the preview can run offline.
+
+- **WASD** moves and strafes. **Shift** runs.
+- **Drag** to look around. The up and down arrow keys walk and the left and right arrow keys turn.
+- On touchscreens, hold a direction button to walk and drag the scene to look.
+- Use **Kailali**, **River**, **Tower**, or **Bardiya** to jump to a viewpoint. Click **Bridge overview** or press **Escape** to return to the aerial view.
+
+## Bridge references
+
+- [Karnali Cable-Stayed Bridge engineering study](https://www.nepjol.info/index.php/JIE/article/view/10873/8857)
+- [Chisapani bridge photographs](https://commons.wikimedia.org/wiki/File:Karnali_Bridge.JPG)
+- [Ganesh Paudel’s roadway-level photograph](https://commons.wikimedia.org/wiki/File:Karnali_Bridge_5.JPG)
+- [Shilapatra’s Chisapani bridge photo essay](https://shilapatra.com/detail/169801)
+
+
+## Terrain and reconstruction
+
+- Elevation comes from zoom-14 [Mapzen Terrain Tiles](https://registry.opendata.aws/terrain-tiles/). The bundled 256 × 320 grid resamples Terrarium elevations at about 34 m spacing. Height uses a 196 m local datum. The roadway approaches blend into the elevation grid.
+- The terrain texture is a mosaic of 20 [EOxCloudless](https://cloudless.eox.at/) tiles by EOX IT Services GmbH, containing modified Copernicus Sentinel data 2024. The stitched image is licensed [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/).
+- The active-channel mask was extracted from a geographically registered [Esri World Imagery](https://www.arcgis.com/home/item.html?id=10df2279f9684e4a9f6a7f08febac2a9) reference of the central valley. The rendered river stage is approximate and the imagery represents a different date from the elevation survey.
+- The pylon position and deck bearing were estimated from imagery. Figure 2 and Appendix I of the engineering study provide the span layout and all 30 horizontal cable projections per plane. Tower anchor heights are read approximately from the side elevation. Crossbeams and roadside details remain approximate.
+
+## Department of Roads as-built drawings
+
+The [official archive](https://dor.gov.np/home/publication/qrdc-standard-and-other-drawings/force/karnali-cable-stayed-bridge-ew-highway) contains five scanned PDFs. Part 5 identifies the set as the Karnali River Bridge as-built drawings prepared by Kawasaki Heavy Industries.
+
+- **Part 5, PDF pages 4, 13 and 15.** General plan and elevation, tower stress sheet, and tower views and sections. The model follows the inward-battered rectangular legs, widened upper anchor housings, two different-depth portal crossbeams and the braced tie below the deck. Individual tower and beam dimensions are scaled from the scan.
+- **Part 2, PDF page 14.** The erection sequence shows the final profile with a 300 m vertical curve between +1.5% and −1.5% grades. The in-game deck uses that profile with a local elevation datum.
+- **Part 3, PDF pages 7, 10 and 11.** Railing details, typical truss elevation, and typical cross-section. The deck is 11.30 m overall, with 10 m between truss centerlines, a crowned surface, separate pedestrian and traffic railings, and transverse bracing below the slab. The game uses simplified connections and an approximate rail profile.
+
+### Side-by-side verification
+
+Open **Compare with the drawings** from the game’s opening screen, or visit http://127.0.0.1:4173/compare.html while the local server is running. The viewer uses orthographic cuts of the same model used in the game.
+
+The comparison led to a shallower tower-leg batter above the upper portal beam, a revised cable housing transition, two missing deck stringers, and gusset plates at the ends of the transverse braces. Part 3 pages 16 and 20 and part 2 page 1 also show a second, 3.6 m truss tier under the east anchor bays. The game now models its diagonal transition from PP94 to PP95 and the lower tier through PP99. The scan-derived tower profile and small joints are still approximate.
+
+### Same-scale overlay
+
+The comparison opens in overlay mode. The red layer is the original scan with its paper background removed. Use **Drawing opacity** to fade between the scan and model, or **Side by side** to see the unaltered scan crop. Each orthographic view uses one uniform scale. Tower views use the 120 m tower height, the deck view uses the 11.30 m slab width, and the Bardiya view uses the 15 m spacing from PP96 to PP99.
+
+The overlays led to a lower upper crossbeam, a deeper cable housing with lower stay exits, revised railing and floor-beam proportions, and a descending final upper chord at Bardiya. Registration uses visible scan landmarks. Scan skew, blurred linework and the deck sheet’s split-section convention can leave residual offsets.
+
+### Straightened scan measurements
+
+The original PDF crops were regenerated before applying a rigid rotation. Positive rotation is counterclockwise as viewed. The original proportions are preserved within each crop.
+
+| View | Rotation | Reference used |
+| --- | ---: | --- |
+| Tower front | −0.08° | Crossbeam edges and deck-level tie |
+| Tower side | +0.63° | Top and bottom truss chords at the tower |
+| Deck section | +0.61° | Lower transverse chord, checked against the slab underside and floor beam |
+| Bardiya anchor | +0.37° | Intermediate and lower truss chords |
+
+The registered tower-front scan places the upper crossbeam edges roughly 87.0–91.5 m above deck and the lower crossbeam edges roughly 39.7–45.7 m above deck. The leg centerlines are approximately 14.8 m apart at deck level and 9.7 m at the top. The deck view indicates a floor-beam underside about 0.99 m below the crown a lower chord centerline about 3.5 m below the crown, and transverse brace connections about 4.2 m off center. These values are approximate readings from the scan linework. The 120 m tower height and 11.30 m overall slab width are the scale controls.

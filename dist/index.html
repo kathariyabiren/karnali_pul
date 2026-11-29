@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="description" content="A first-person walk across Nepal’s Karnali Bridge in Chisapani.">
+<title>Karnali Bridge Walk</title>
+<link rel="stylesheet" href="./style.css">
+</head>
+<body>
+<div id="world" aria-label="Interactive three-dimensional view of Karnali Bridge"></div>
+<div class="shade"></div>
+<header><span class="brand"><i></i> KARNALI BRIDGE</span><span class="place">CHISAPANI, NEPAL</span></header>
+<main id="intro">
+  <p class="eyebrow">A WALK ACROSS THE KARNALI RIVER</p>
+  <h1>Karnali<br>Bridge</h1>
+  <p class="description">Cross the bridge on foot and look out over the river and wooded hills of Chisapani.</p>
+  <button id="start" type="button" disabled>Loading the bridge…</button>
+  <a class="drawing-link" href="./compare.html">Compare with the drawings</a>
+</main>
+<aside id="route" aria-label="Bridge viewpoints" hidden>
+  <div class="route-title"><span>BRIDGE ROUTE</span><span id="distance">0 / 500 m</span></div>
+  <div class="track"><i id="position"></i></div>
+  <div class="stops">
+    <button data-stop="0">Kailali</button><button data-stop="1">River</button><button data-stop="2">Tower</button><button data-stop="3">Bardiya</button>
+  </div>
+</aside>
+<div id="reticle" hidden></div>
+<div id="touch" hidden aria-label="Walking controls">
+  <button data-key="KeyW" aria-label="Forward">↑</button>
+  <button data-key="KeyA" aria-label="Step left">←</button>
+  <button data-key="KeyS" aria-label="Backward">↓</button>
+  <button data-key="KeyD" aria-label="Step right">→</button>
+</div>
+<footer>
+  <span id="controls" hidden><kbd>W A S D</kbd> Move <span class="divider">/</span> Drag to look <span class="divider">/</span> <kbd>Shift</kbd> Run</span>
+  <button id="overview" hidden>Bridge overview</button>
+</footer>
+<div id="credits"><a href="https://cloudless.eox.at/">EOxCloudless · Copernicus Sentinel 2024</a> <span>·</span> <a href="https://registry.opendata.aws/terrain-tiles/">Mapzen elevation</a></div>
+<p id="error" role="alert" hidden></p>
+<script type="importmap">{"imports":{"three":"./vendor/three.module.js"}}</script>
+<script type="module">
+  import('./walk.js').catch(error => {
+    console.error(error);
+    document.querySelector('#start').hidden = true;
+    const message = document.querySelector('#error');
+    message.textContent = 'The 3D scene could not load. Open this page in a browser with WebGL enabled.';
+    message.hidden = false;
+  });
+</script>
+</body>
+</html>
