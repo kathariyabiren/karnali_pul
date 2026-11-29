@@ -1,0 +1,209 @@
+import * as T from 'three';
+
+// OpenStreetMap ways 506335408–506335411 in bridge-local metres.
+const mouth=[-315.75,80.04], riverEnd=[-303.29,165.12];
+const northBank=[mouth,[-326.64,86.32],[-357.53,108.14],[-378.14,137.65],[-395.89,170.24]];
+const gateWest=northBank.at(-1), gateEast=[-355.39,183.10];
+const rearWest=[-396.82,176.30], rearEast=[-357.44,189.88];
+const eastBank=[gateEast,[-358.53,178.35],[-355.73,171.80],[-349.52,165.77],[-339.72,164.30],riverEnd];
+const basinBack=[rearWest,[-398.64,187.34],[-393.26,216.82],[-378.73,222.00],[-374.91,221.78],[-359.73,192.34],rearEast];
+const riverFace=[[-302.82,78.44],[-299.68,93.12],[-295.47,119.10],[-288,163.18]];
+const bankIntake=[mouth,...riverFace,riverEnd];
+const outline=[...northBank,...basinBack,...eastBank,...riverFace.slice().reverse()];
+
+function contains(x,z){
+  if(x< -399||x> -288||z<78||z>222) return false;
+  let inside=false;
+  for(let i=0,j=outline.length-1;i<outline.length;j=i++){
+    const [ax,az]=outline[i], [bx,bz]=outline[j];
+    if((az>z)!==(bz>z)&&x<(bx-ax)*(z-az)/(bz-az)+ax) inside=!inside;
+  }
+  return inside;
+}
+
+const footprintShader=`bool inIntake(vec2 p){
+  if(p.x < -399.0 || p.x > -288.0 || p.y < 78.0 || p.y > 222.0) return false;
+  bool inside=false;
+  ${outline.map(([ax,az],i)=>{
+    const [bx,bz]=outline[(i+1)%outline.length];
+    if(az===bz) return '';
+    return `if ((${az.toFixed(2)}>p.y)!=(${bz.toFixed(2)}>p.y) &&
+      p.x<${ax.toFixed(2)}+(p.y-${az.toFixed(2)})*${((bx-ax)/(bz-az)).toFixed(7)}) inside=!inside;`;
+  }).join('\n')}
+  return inside;
+}`;
+
+// Cut the mapped footprint into the rendered terrain without lowering the
+// highway or whole DEM cells around the much narrower concrete headworks.
+function cutTerrain(surface){
+  const configure=surface.onBeforeCompile;
+  surface.onBeforeCompile=shader=>{
+    configure.call(surface,shader);
+    shader.vertexShader=shader.vertexShader
+      .replace('#include <common>','#include <common>\nvarying vec2 vIntakePosition;')
+      .replace('#include <begin_vertex>','#include <begin_vertex>\nvIntakePosition=position.xz;');
+    shader.fragmentShader=shader.fragmentShader
+      .replace('#include <common>',`#include <common>
+        varying vec2 vIntakePosition;
+        ${footprintShader}`)
+      .replace('#include <clipping_planes_fragment>',
+        '#include <clipping_planes_fragment>\nif(inIntake(vIntakePosition)) discard;');
+  };
+}
+
+export function createIrrigationIntake({scene,terrain,groundHeight,riverLevel}){
+  cutTerrain(terrain);
+  const group=new T.Group();
+  group.name='Rani Jamara Kulariya | Chisapani intake';
+  scene.add(group);
+  const material=(color,options={})=>new T.MeshStandardMaterial({color,roughness:.9,...options});
+  const concrete=material(0xb1aa99,{side:T.DoubleSide});
+  const wetConcrete=material(0x7d7e6d,{side:T.DoubleSide});
+  const deck=material(0xc5bbab);
+  const gate=material(0x394b47,{metalness:.44});
+  const metal=material(0x51615a,{metalness:.35});
+  function mesh(geometry,surface,shadow=true){
+    const object=new T.Mesh(geometry,surface);
+    object.castShadow=shadow;
+    object.receiveShadow=true;
+    group.add(object);
+    return object;
+  }
+  const level=riverLevel(140)+.04;
+  function surface(points,y,finish){
+    const polygon=points.map(([x,z])=>new T.Vector2(x,z));
+    const geometry=new T.BufferGeometry();
+    geometry.setAttribute('position',new T.Float32BufferAttribute(points.flatMap(([x,z])=>[x,y,z]),3));
+    geometry.setIndex(T.ShapeUtils.triangulateShape(polygon,[]).flatMap(([a,b,c])=>[a,c,b]));
+    geometry.computeVertexNormals();
+    mesh(geometry,finish,false);
+  }
+  surface(outline,level-2.1,wetConcrete);
+  function panel(a,b,low,high,finish){
+    const positions=[a[0],low[0],a[1], b[0],low[1],b[1],
+      b[0],high[1],b[1], a[0],high[0],a[1]];
+    const geometry=new T.BufferGeometry();
+    geometry.setAttribute('position',new T.Float32BufferAttribute(positions,3));
+    geometry.setIndex([0,1,2,0,2,3]);
+    geometry.computeVertexNormals();
+    mesh(geometry,finish);
+  }
+  function beam(a,b,y,width,height,finish){
+    const dx=b[0]-a[0], dz=b[1]-a[1];
+    const object=mesh(new T.BoxGeometry(Math.hypot(dx,dz),height,width),finish);
+    object.position.set((a[0]+b[0])/2,y,(a[1]+b[1])/2);
+    object.rotation.y=-Math.atan2(dz,dx);
+  }
+  const lerp=(a,b,t)=>[T.MathUtils.lerp(a[0],b[0],t),T.MathUtils.lerp(a[1],b[1],t)];
+  function lining(points){
+    for(let i=1;i<points.length;i++){
+      const a=points[i-1],b=points[i];
+      const sections=Math.ceil(Math.hypot(b[0]-a[0],b[1]-a[1])/5);
+      for(let j=0;j<sections;j++){
+        const start=lerp(a,b,j/sections),end=lerp(a,b,(j+1)/sections);
+        const top=[start,end].map(p=>Math.max(level+2,groundHeight(...p)+.16));
+        panel(start,end,[level-2.3,level-2.3],top,concrete);
+        panel(start,end,[level-.33,level-.33],[level+.42,level+.42],wetConcrete);
+        beam(start,end,Math.min(...top)-.13,.52,.3,deck);
+      }
+    }
+  }
+  lining([...northBank,...basinBack,...eastBank]);
+
+  // The main gate line occupies the river edge of the mapped intake strip.
+  // Follow the slight bends in that edge before dividing it into equal bays.
+  const face=new T.CurvePath();
+  for(let i=1;i<riverFace.length;i++){
+    face.add(new T.LineCurve(new T.Vector2(...riverFace[i-1]),new T.Vector2(...riverFace[i])));
+  }
+  const riverPoint=t=>face.getPoint(t).toArray();
+  const riverDeckY=level+8.25;
+  const intakeBays=14;
+  surface(bankIntake,riverDeckY,concrete);
+  const deckEdges=[riverEnd,mouth,...riverFace,riverEnd];
+  for(let i=1;i<deckEdges.length;i++){
+    const a=deckEdges[i-1],b=deckEdges[i];
+    panel(a,b,[riverDeckY-.65,riverDeckY-.65],[riverDeckY,riverDeckY],concrete);
+  }
+  for(let i=1;i<riverFace.length;i++){
+    const a=riverFace[i-1],b=riverFace[i];
+    beam(a,b,level-1.1,2.4,1.05,wetConcrete);
+    for(const rail of [.47,.98]) beam(a,b,riverDeckY+rail,.09,.09,metal);
+  }
+  for(let i=0;i<=intakeBays;i++){
+    const t=i/intakeBays;
+    const [x,z]=riverPoint(t);
+    const pier=mesh(new T.BoxGeometry(2.8,9.3,1.05),concrete);
+    pier.rotation.y=.17;
+    pier.position.set(x-.45,riverDeckY-4.65,z);
+    const railPost=mesh(new T.BoxGeometry(.09,1.06,.09),metal);
+    railPost.position.set(x,riverDeckY+.51,z);
+  }
+  for(let i=0;i<intakeBays;i++){
+    const edgeA=riverPoint((i+.12)/intakeBays),edgeB=riverPoint((i+.88)/intakeBays);
+    const a=[edgeA[0]-.9,edgeA[1]],b=[edgeB[0]-.9,edgeB[1]];
+    // Recess the steel leaves behind the concrete piers.
+    beam(a,b,level+3.15,.52,5.3,gate);
+    for(const y of [level+1.38,level+3.12,level+4.86]) beam(a,b,y,.72,.13,metal);
+    const [x,z]=lerp(a,b,.5);
+    const hoist=mesh(new T.BoxGeometry(.48,.34,.61),metal);
+    hoist.position.set(x,riverDeckY+.22,z);
+  }
+  // The stepped northern wing ties the gate line back into the bank.
+  const wingStart=riverFace[0];
+  const wingEnd=[-316.7,46.5];
+  const wingTop=Math.max(riverDeckY,groundHeight(...wingEnd)+.2);
+  for(let i=0;i<7;i++){
+    const inset=i*.61;
+    const a=[wingStart[0]+3.65-inset,wingStart[1]-.45];
+    const b=[wingEnd[0]+2.5-inset*.7,wingEnd[1]];
+    const bottom=level-1.2+i*(wingTop-level+1.2)/7;
+    const top=level-1.2+(i+1)*(wingTop-level+1.2)/7;
+    beam(a,b,(bottom+top)/2,.87,top-bottom,concrete);
+  }
+  for(const [a,b] of [[mouth,riverFace[0]],[riverFace.at(-1),riverEnd]]){
+    const [x,z]=lerp(a,b,.5);
+    const top=Math.max(riverDeckY,groundHeight(x,z)+.1);
+    beam(a,b,(top+level-2)/2,1.9,top-level+2,concrete);
+  }
+
+  // The mapped narrow strip separates the approach and regulator basins.
+  // Vertical bay and deck details are estimated from published intake photos.
+  const middleWest=lerp(gateWest,rearWest,.5),middleEast=lerp(gateEast,rearEast,.5);
+  const bays=8, deckY=level+7.1;
+  const lineLength=Math.hypot(middleEast[0]-middleWest[0],middleEast[1]-middleWest[1]);
+  beam(middleWest,middleEast,deckY,6.3,.65,deck);
+  beam(middleWest,middleEast,level-1.1,6.3,.9,wetConcrete);
+  for(let i=0;i<=bays;i++){
+    const t=i/bays;
+    beam(lerp(gateWest,gateEast,t),lerp(rearWest,rearEast,t),level+2.8,.66,8.2,concrete);
+  }
+  for(let i=0;i<bays;i++){
+    const t=(i+.5)/bays;
+    const p=lerp(gateWest,gateEast,t);
+    const a=lerp(gateWest,gateEast,(i+.15)/bays);
+    const b=lerp(gateWest,gateEast,(i+.85)/bays);
+    beam(a,b,level+3.15,.32,3.5,gate);
+    for(let rib=0;rib<4;rib++) beam(a,b,level+1.57+rib*.88,.47,.11,metal);
+    const spindle=mesh(new T.BoxGeometry(.12,4.6,.12),metal);
+    spindle.position.set(p[0],level+6.4,p[1]);
+    const actuator=mesh(new T.BoxGeometry(.46,.46,.46),metal);
+    actuator.position.set(p[0],deckY+1.6,p[1]);
+  }
+  for(const [a,b] of [[gateWest,gateEast],[rearWest,rearEast]]){
+    for(const height of [.58,1.11]) beam(a,b,deckY+height,.07,.07,metal);
+    const posts=Math.ceil(lineLength/2.25);
+    for(let i=0;i<=posts;i++){
+      const [x,z]=lerp(a,b,i/posts);
+      const post=mesh(new T.BoxGeometry(.08,1.18,.08),metal);
+      post.position.set(x,deckY+.62,z);
+    }
+  }
+  // Deep concrete abutments join the gate deck back into the higher banks.
+  for(const [a,b] of [[gateWest,rearWest],[gateEast,rearEast]]){
+    const [x,z]=lerp(a,b,.5);
+    const cap=Math.max(deckY+.36,groundHeight(x,z)+.18);
+    beam(a,b,(cap+level-2)/2,2.5,cap-level+2,concrete);
+  }
+  return {contains,footprintShader};
+}

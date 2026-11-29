@@ -4,6 +4,7 @@ import {addVegetation} from './vegetation.js';
 import {createBoat} from './boat.js';
 import {buildApproaches,setPavementUV} from './approaches.js';
 import {buildChisapani} from './town.js';
+import {createIrrigationIntake} from './irrigation.js';
 
 const $ = selector => document.querySelector(selector);
 const scene = new T.Scene();
@@ -482,6 +483,7 @@ async function runWalkthrough(){
   addTerrainDetail(terrain.material);
   terrain.receiveShadow=true;
   scene.add(terrain);
+  const irrigation=createIrrigationIntake({scene,terrain:terrain.material,groundHeight:meshHeight,riverLevel:waterLevel});
   highways.addRoadsideGround({heightAt:meshHeight,surface:terrain.material,
     setTerrainUV:(buffer,index,x,z)=>buffer.setXY(index,worldToU(x,z)/gridWidth,1-worldToV(x,z)/gridHeight)
   });
@@ -490,7 +492,7 @@ async function runWalkthrough(){
     heightAt:meshHeight,
     roadNear:highways.nearest,random});
   function sampleVegetationGround(x,z){
-    if(Math.abs(z)<15&&x>xStart-55&&x<xEnd+55) return null;
+    if(irrigation.contains(x,z)||(Math.abs(z)<15&&x>xStart-55&&x<xEnd+55)) return null;
     const road=highways.nearest(x,z);
     if((road&&road.distance<road.width+2.3)||townContains(x,z)) return null;
     const sample=sampleTerrainMesh(x,z);
@@ -532,6 +534,7 @@ async function runWalkthrough(){
       uniform sampler2D channelMask;uniform sampler2D reflectionMap;
       uniform vec2 origin;uniform float invPixelMeters;uniform vec2 axis;
       uniform vec4 wake;uniform float wakeStrength;
+      ${irrigation.footprintShader}
       float hash(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}
       float noise(vec2 p){
         vec2 i=floor(p), f=fract(p);
@@ -575,7 +578,9 @@ async function runWalkthrough(){
         vec2 uv=tilePosition/vec2(1024.,1280.);
         if(any(lessThan(uv,vec2(0.)))||any(greaterThan(uv,vec2(1.)))) discard;
         vec2 channel=texture2D(channelMask,vec2(uv.x,1.-uv.y)).rg;
-        if(channel.r<.54) discard;
+        bool intake=inIntake(p);
+        if(channel.r<.54&&!intake) discard;
+        if(intake) channel.g=max(channel.g,.69);
 
         float dist=length(cameraPosition-point);
         float footprint=max(length(dFdx(p)),length(dFdy(p)));
@@ -674,6 +679,7 @@ async function runWalkthrough(){
   const boatPosition=new T.Vector2();
   let boatHeading=launch.heading, boatSpeed=0, boatRoll=0;
   function canNavigate(x,z){
+    if(irrigation.contains(x,z)) return false;
     const u=originU+(x*axisEast-z*axisSouth)/pixelMeters;
     const v=originV+(x*axisSouth+z*axisEast)/pixelMeters;
     if(u<1||v<1||u>=gridWidth-1||v>=gridHeight-1) return false;
@@ -850,6 +856,17 @@ async function runWalkthrough(){
   $('#board-boat').addEventListener('click',()=>setMode('boat'));
   $('#overview').addEventListener('click',()=>setMode('intro'));
   $('#top-view').addEventListener('click',topView);
+  function showIntake(){
+    if(mode!=='fly') setMode('fly');
+    flightPosition.set(-191,83,103);
+    camera.position.copy(flightPosition);
+    camera.lookAt(-341,6,142);
+    yaw=camera.rotation.y;
+    pitch=camera.rotation.x;
+    keys.clear();
+    canvas.focus({preventScroll:true});
+  }
+  document.querySelectorAll('[data-intake-view]').forEach(button=>button.addEventListener('click',showIntake));
   toggleFlight.addEventListener('click',()=>setMode(mode==='walk'?'fly':'walk'));
   document.querySelectorAll('[data-stop]').forEach(button=>{
     button.addEventListener('click',()=>{jump(Number(button.dataset.stop));canvas.focus();});
