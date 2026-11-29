@@ -89,6 +89,138 @@ function beam(surface,a,b,width,round=false){
   const q=new T.Quaternion().setFromUnitVectors(up,delta.normalize());
   piece(round?cylinder:cube,surface,...center,width,length,width,q);
 }
+// Kawasaki as-built drawings, part 2 pp. 19–20 and part 3 pp. 12–13.
+const anchorPaint=material(0x91aa92,{metalness:.32,roughness:.58});
+const anchorPin=material(0x758e7d,{metalness:.48,roughness:.54});
+const cableCover=material(0x282a2a,{metalness:.16,roughness:.7});
+const pinHead=new T.CylinderGeometry(1,1,1,12);
+const hexNut=new T.CylinderGeometry(1,1,1,6);
+const gussetShape=new T.Shape();
+gussetShape.moveTo(-1,-.40);
+gussetShape.lineTo(-1,-.29);
+gussetShape.lineTo(-.12,.226);
+gussetShape.quadraticCurveTo(.13,.29,.238,.09);
+gussetShape.quadraticCurveTo(.275,-.03,.185,-.19);
+gussetShape.lineTo(.065,-.40);
+gussetShape.closePath();
+const gussetPlate=new T.ExtrudeGeometry(gussetShape,{depth:1,bevelEnabled:false});
+gussetPlate.translate(0,0,-.5);
+const collarShape=new T.Shape();
+collarShape.absarc(.22,0,.17,-Math.PI/2,Math.PI/2,false);
+collarShape.lineTo(-.22,.17);
+collarShape.absarc(-.22,0,.17,Math.PI/2,Math.PI*1.5,false);
+collarShape.closePath();
+const collarPlate=new T.ExtrudeGeometry(collarShape,{depth:.06,bevelEnabled:false,curveSegments:8});
+collarPlate.rotateZ(Math.PI/2);
+collarPlate.rotateX(Math.PI/2);
+const bardiyaGussetShape=new T.Shape();
+bardiyaGussetShape.moveTo(-.46,-.62);
+bardiyaGussetShape.lineTo(-.31,.02);
+bardiyaGussetShape.bezierCurveTo(-.27,.39,.28,.39,.32,.02);
+bardiyaGussetShape.lineTo(.44,-.62);
+bardiyaGussetShape.closePath();
+const bardiyaGusset=new T.ExtrudeGeometry(bardiyaGussetShape,{depth:1,bevelEnabled:false});
+bardiyaGusset.translate(0,0,-.5);
+const reverseGusset=new T.Quaternion().setFromAxisAngle(up,Math.PI);
+const pinRotation=new T.Quaternion().setFromAxisAngle(new T.Vector3(1,0,0),Math.PI/2);
+
+// Part 2 p. 9, Cable Stress Sheet and Geometry. A is the nominal truss
+// station from Appendix I, B is the deck pin, and D is the top cable socket.
+// B and D are rounded to the precision readable in the scan.
+const cableTowerStation=333;
+const cableElevationDatum=75.45;
+const staySchedule=[
+  // A offset, B station, B elevation, D station, D elevation
+  [-290,45.4,95.8,330.9,216.3],
+  [-270,65.4,96.1,330.9,215.1],
+  [-250,85.0,96.3,330.9,214.6],
+  [-230,104.8,96.6,330.9,213.9],
+  [-210,124.6,96.9,330.9,211.9],
+  [-190,144.5,97.2,330.9,210.7],
+  [-170,164.3,97.5,330.9,209.6],
+  [-150,184.2,97.8,330.9,208.4],
+  [-130,204.0,98.1,330.8,207.1],
+  [-110,223.9,98.3,330.8,205.8],
+  [-90,243.7,98.5,330.7,204.3],
+  [-70,263.5,98.7,330.7,202.5],
+  [-50,283.6,98.8,330.8,200.8],
+  [-30,303.2,98.8,330.9,198.6],
+  [-10,323.1,98.9,331.0,195.6],
+  [10,342.8,98.9,335.0,195.6],
+  [30,362.8,98.8,335.1,198.4],
+  [50,382.6,98.7,335.2,200.7],
+  [70,402.4,98.5,335.3,202.6],
+  [90,422.3,98.4,335.3,204.2],
+  [110,442.1,98.3,335.3,205.7],
+  [130,462.0,98.0,335.2,207.1],
+  [150,481.8,97.8,335.2,208.4],
+  [160,491.6,97.8,335.2,209.6],
+  [161.67,493.2,97.8,335.8,210.5],
+  [163.33,494.9,97.8,335.9,211.6],
+  [165,496.6,97.7,335.9,212.5],
+  [166.67,498.4,97.7,335.9,213.6],
+  [168.33,500.0,97.6,336.0,214.6],
+  [170,501.6,97.6,336.8,215.7]
+];
+
+function addDeckAnchorage(x,pin,towerPoint,diameter){
+  const hand=-Math.sign(x);
+  const crowded=x>=160;
+  const {x:pinX,z:edge}=pin;
+  const deckY=deckSurface(pinX,edge);
+  const axis=towerPoint.clone().sub(pin).normalize();
+  // Keep the socket on the stay axis, with its U-bolt legs stacked in
+  // the vertical plane through the stay as seen from the walkway.
+  const vertical=up.clone().addScaledVector(axis,-axis.y).normalize();
+  const normal=axis.clone().cross(vertical);
+  const frame=new T.Quaternion().setFromRotationMatrix(new T.Matrix4().makeBasis(normal,axis,vertical));
+  const at=(along,offset=0)=>pin.clone().addScaledVector(axis,along).addScaledVector(vertical,offset);
+
+  // Continue through the housing face where the modeled cladding overlaps D.
+  const insideTower=towerPoint.clone().addScaledVector(axis,1.2);
+  beam(stay,[...insideTower],[...pin],diameter*.5,true);
+  const baseLength=crowded?.91:Math.max(1.03,Math.abs(pinX-x)+.38);
+  const plate=crowded?bardiyaGusset:gussetPlate;
+  const plateHeight=(pin.y-deckY-.08)/(crowded?.62:.40);
+  piece(plate,anchorPaint,...pin,baseLength,plateHeight,.105,hand<0?reverseGusset:identity);
+  const shoeX=crowded?pinX:pinX-hand*baseLength*.37;
+  box(anchorPin,shoeX,deckY+.066,edge,baseLength*(crowded?1:1.30),.07,.36);
+  piece(pinHead,anchorPin,...pin,.152,.58,.152,pinRotation);
+  for(const side of [-1,1]){
+    piece(hexNut,anchorPaint,pin.x,pin.y,pin.z+side*.306,.103,.055,.103,pinRotation);
+  }
+  for(let i=0;i<5;i++){
+    const boltX=shoeX+baseLength*(i-2)*.17;
+    for(const side of [-1,1]){
+      piece(hexNut,anchorPin,boltX,deckY+.112,edge+side*.127,.033,.028,.033);
+    }
+  }
+
+  const halfWidth=.22;
+  // The two protected U-bolt legs wrap around the transverse pin below the socket.
+  for(let i=0;i<10;i++){
+    const t0=Math.PI*i/10,t1=Math.PI*(i+1)/10;
+    const a=at(-.20*Math.sin(t0),halfWidth*Math.cos(t0));
+    const b=at(-.20*Math.sin(t1),halfWidth*Math.cos(t1));
+    beam(anchorPaint,[...a],[...b],.069,true);
+  }
+  const socketEnd=crowded?1.04:1.22;
+  for(const side of [-1,1]){
+    beam(anchorPaint,[...at(.03,side*halfWidth)],[...at(socketEnd,side*halfWidth)],.091,true);
+    piece(hexNut,anchorPin,...at(socketEnd+.08,side*halfWidth),.115,.145,.115,frame);
+  }
+  for(const distance of [.23,socketEnd]){
+    piece(collarPlate,anchorPaint,...at(distance),1,1,1,frame);
+  }
+  beam(anchorPin,[...at(.18)],[...at(socketEnd+.11)],.16,true);
+  const coverRadius=Math.max(.094,diameter*.71);
+  const coverEnd=Math.max(socketEnd+.38,1.95/axis.y);
+  beam(cableCover,[...at(socketEnd+.08)],[...at(coverEnd)],coverRadius,true);
+  for(const distance of [socketEnd+.14,coverEnd-.055]){
+    beam(anchorPin,[...at(distance-.025)],[...at(distance+.025)],coverRadius+.012,true);
+  }
+}
+
 function roadTexture(){
   const image=document.createElement('canvas');
   image.width=512;
@@ -246,27 +378,15 @@ for(const side of [-1,1]){
     box(towerSeam,0,deck+h,side*(towerOffset(h)+1.7),h>=92?6.36:3.68,.038,.045);
   }
 
-  // Appendix I gives deck offsets. Tower levels follow the as-built fan.
-  const spans=[
-    [-10,-30,-50,-70,-90,-110,-130,-150,-170,-190,-210,-230,-250,-270,-290],
-    [10,30,50,70,90,110,130,150,160,161.67,163.33,165,166.67,168.33,170]
-  ];
-  for(const anchors of spans){
-    anchors.forEach((x,index)=>{
-      const h=88.5+index*1.72;
-      const housingDepth=T.MathUtils.lerp(3.55,6.40,clamp((h-86)/6,0,1));
-      const top=[Math.sign(x)*housingDepth/2,deck+h,side*towerOffset(h)];
-      const foot=[x,deckSurface(x,edge)+.62,edge];
-      const diameter=.083+index*.0036+(x>=160?.023:0);
-      beam(stay,top,foot,diameter*.5,true);
-      const socket=new T.Vector3(...foot).lerp(new T.Vector3(...top),2.25/Math.hypot(x,h));
-      beam(steel,foot,[...socket],.17,true);
-      box(steel,x,foot[1]-.29,edge,.57,.76,.42);
-      if(index===14){
-        const bead=top.map((value,axis)=>T.MathUtils.lerp(value,foot[axis],.105));
-        piece(markerShape,marker,...bead,.457,.457,.457);
-      }
-    });
+  for(const [index,[x,pinStation,pinElevation,towerStation,towerElevation]] of staySchedule.entries()){
+    const pin=new T.Vector3(pinStation-cableTowerStation,pinElevation-cableElevationDatum,edge);
+    const top=new T.Vector3(towerStation-cableTowerStation,towerElevation-cableElevationDatum,edge);
+    const diameter=.083+(x<0?14-index:index-15)*.0036+(x>=160?.023:0);
+    addDeckAnchorage(x,pin,top,diameter);
+    if(x===-290||x===170){
+      const bead=top.clone().lerp(pin,.105);
+      piece(markerShape,marker,...bead,.457,.457,.457);
+    }
   }
   for(const x of [-318,166]){
     const y=grade(x);

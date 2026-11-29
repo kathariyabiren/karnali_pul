@@ -38,7 +38,7 @@ Select **Boat ride** to start downstream facing the bridge and the mountains ups
 - Elevation comes from zoom-14 [Mapzen Terrain Tiles](https://registry.opendata.aws/terrain-tiles/). The bundled 256 × 320 grid resamples Terrarium elevations at about 34 m spacing. Height uses a 196 m local datum. The roadway approaches blend into the elevation grid.
 - The terrain texture is a mosaic of 20 [EOxCloudless](https://cloudless.eox.at/) tiles by EOX IT Services GmbH, containing modified Copernicus Sentinel data 2024. The stitched image is licensed [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/).
 - The active-channel mask was extracted from a geographically registered [Esri World Imagery](https://www.arcgis.com/home/item.html?id=10df2279f9684e4a9f6a7f08febac2a9) reference of the central valley. The rendered river stage is approximate and the imagery represents a different date from the elevation survey.
-- The pylon position and deck bearing were estimated from imagery. Figure 2 and Appendix I of the engineering study provide the span layout and all 30 horizontal cable projections per plane. Tower anchor heights are read approximately from the side elevation. Crossbeams and roadside details remain approximate.
+- The pylon position and deck bearing were estimated from imagery. Figure 2 and Appendix I of the engineering study provide the span layout and all 30 horizontal cable projections per plane. The 60 stays occupy two mirrored vertical planes of 30. Deck pins and tower sockets use the Point B and Point D coordinates from the Department of Roads cable geometry sheet (Part 2, PDF page 9), rounded to the precision readable in the scan and registered to the local deck datum. Crossbeams and roadside details remain approximate.
 
 ## Department of Roads as-built drawings
 
@@ -47,6 +47,8 @@ The [official archive](https://dor.gov.np/home/publication/qrdc-standard-and-oth
 - **Part 5, PDF pages 4, 13 and 15.** General plan and elevation, tower stress sheet, and tower views and sections. The model follows the inward-battered rectangular legs, widened upper anchor housings, two different-depth portal crossbeams and the braced tie below the deck. Individual tower and beam dimensions are scaled from the scan.
 - **Part 2, PDF page 14.** The erection sequence shows the final profile with a 300 m vertical curve between +1.5% and −1.5% grades. The in-game deck uses that profile with a local elevation datum.
 - **Part 3, PDF pages 7, 10 and 11.** Railing details, typical truss elevation, and typical cross-section. The deck is 11.30 m overall, with 10 m between truss centerlines, a crowned surface, separate pedestrian and traffic railings, and transverse bracing below the slab. The game uses simplified connections and an approximate rail profile.
+
+- **Part 2, PDF pages 19–20, and Part 3, PDF pages 12–13.** The deck stay anchors use the illustrated top-chord gussets, transverse pins, protected U-bolt legs, socket collars, and separate cable protection covers. The finish follows the [2020 bridge inspection photos](https://www.iot.ac.jp/building/ohgaki/info/3359/). The PP96–99 elevation (Part 3, PDF page 20) shows the compact, upright gussets at the Bardiya end, with inclined sockets following the stays above the pins. The U-bolt legs sit above and below the stay axis in the vertical plane through each cable. Small dimensions and the cover lengths are visual estimates.
 
 ### Side-by-side verification
 
