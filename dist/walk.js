@@ -449,8 +449,11 @@ async function runWalkthrough(){
     halfRoadWidth:trafficRail,sampleHeight:meshHeight,roadTexture:roadway.map});
   for(let i=0;i<vertices.count;i++){
     const road=highways.nearest(vertices.getX(i),vertices.getZ(i));
-    if(!road||road.distance>=34) continue;
-    const y=vertices.getY(i);
+    const y=highways.junctionGrade(vertices.getX(i),vertices.getZ(i),vertices.getY(i));
+    if(!road||road.distance>=34){
+      vertices.setY(i,y);
+      continue;
+    }
     const cut=1-T.MathUtils.smoothstep(road.distance,22,34);
     vertices.setY(i,T.MathUtils.lerp(y,Math.min(y,road.y-.24),cut));
   }
@@ -717,10 +720,17 @@ async function runWalkthrough(){
   camera.rotation.order='YXZ';
   function walkingHeight(x,z){
     if(x>=xStart&&x<=xEnd&&Math.abs(z)<=4.42) return deckSurface(x,z);
+    const apronHeight=highways.junctionHeight(x,z);
+    if(apronHeight!==null) return apronHeight;
     const road=highways.nearest(x,z);
     return road?road.y-.015*Math.min(road.distance,road.width):deckSurface(x,z);
   }
   function moveWalker(x,z){
+    if(highways.junctionHeight(x,z)!==null){
+      viewer.x=x;
+      viewer.z=z;
+      return;
+    }
     const road=highways.nearest(x,z);
     if(x>=xStart&&x<=xEnd&&(!road||Math.abs(z)<road.distance)){
       viewer.x=x;

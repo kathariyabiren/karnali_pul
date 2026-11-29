@@ -12,17 +12,28 @@ export function setPavementUV(uv,index,x,z){
 
 function makePath(points,{sampleHeight,joinHeight,width,area}){
   const curve=new T.CatmullRomCurve3(points.map(([x,z])=>new T.Vector3(x,0,z)));
-  const raw=curve.getSpacedPoints(Math.ceil(curve.getLength()/3.4));
-  const heights=raw.map(p=>sampleHeight(p.x,p.z));
+  // Keep mapped nodes in the sampled curve, especially at shared junctions.
+  const raw=[];
+  for(let leg=0;leg<points.length-1;leg++){
+    const a=points[leg],b=points[leg+1];
+    const count=Math.max(1,Math.ceil(Math.hypot(b[0]-a[0],b[1]-a[1])/2.8));
+    for(let step=0;step<count;step++){
+      const point=step===0?new T.Vector3(a[0],0,a[1]):curve.getPoint((leg+step/count)/(points.length-1));
+      raw.push({point,node:step===0?a.join(','):null});
+    }
+  }
+  const last=points.at(-1);
+  raw.push({point:new T.Vector3(last[0],0,last[1]),node:last.join(',')});
+  const heights=raw.map(({point})=>sampleHeight(point.x,point.z));
   let distance=0;
-  return raw.map((p,index)=>{
-    if(index>0) distance+=p.distanceTo(raw[index-1]);
+  return raw.map(({point:p,node},index)=>{
+    if(index>0) distance+=p.distanceTo(raw[index-1].point);
     const start=Math.max(0,index-2), end=Math.min(raw.length,index+3);
     const terrain=heights.slice(start,end).reduce((total,y)=>total+y,0)/(end-start);
     const y=joinHeight===undefined?terrain+.08:
       T.MathUtils.lerp(joinHeight,terrain+.12,T.MathUtils.smoothstep(distance,0,75));
-    const tangent=raw[Math.min(index+1,raw.length-1)].clone().sub(raw[Math.max(0,index-1)]).normalize();
-    return {x:p.x,z:p.z,y,distance,nx:-tangent.z,nz:tangent.x,width,area};
+    const tangent=raw[Math.min(index+1,raw.length-1)].point.clone().sub(raw[Math.max(0,index-1)].point).normalize();
+    return {x:p.x,z:p.z,y,distance,nx:-tangent.z,nz:tangent.x,width,area,node};
   });
 }
 
@@ -55,20 +66,89 @@ function addRibbon(paths,surface,scene,inner,outer,lift=0){
   scene.add(mesh);
 }
 
+function cross(a,b,c){
+  return (b.x-a.x)*(c.z-a.z)-(b.z-a.z)*(c.x-a.x);
+}
+
+function convexOutline(points){
+  const sorted=points.sort((a,b)=>a.x-b.x||a.z-b.z);
+  const chain=ordered=>{
+    const edge=[];
+    for(const point of ordered){
+      while(edge.length>1&&cross(edge.at(-2),edge.at(-1),point)<=0) edge.pop();
+      edge.push(point);
+    }
+    return edge.slice(0,-1);
+  };
+  return chain(sorted).concat(chain(sorted.slice().reverse()));
+}
+
 export async function buildApproaches({data,scene,start,end,grade,sampleHeight,roadTexture,halfRoadWidth}){
   const westPoints=[[start,0],[start-15,0],...data.west.slice(1)];
   const eastPoints=[[end,0],[end+16,0],...data.east.slice(1).map(([x,z],i)=>
     [x,z*T.MathUtils.smoothstep(i,0,4)])];
   const west=makePath(westPoints,{sampleHeight,joinHeight:grade(start),width:halfRoadWidth,area:'Chisapani Bazar'});
-  const east=makePath(eastPoints,{sampleHeight,joinHeight:grade(end),width:halfRoadWidth,area:'Bardiya approach'});
+  const east=makePath(eastPoints,{sampleHeight,joinHeight:grade(end),width:halfRoadWidth,area:'Mahendra Highway'});
   // Match the bridge cross-section exactly at each abutment.
   west[0].nx=east[0].nx=0;
   west[0].nz=-1;
   east[0].nz=1;
-  const sideStreets=data.streets.map(points=>makePath(points,{
-    sampleHeight,width:2.15,area:'Chisapani Bazar'
+  const sideStreets=data.streets.map(({points,kind})=>makePath(points,{
+    sampleHeight,width:kind==='path'?1.05:kind==='track'?1.55:2.15,area:'Chisapani Bazar'
   }));
   const paths=[west,east,...sideStreets];
+  const mappedNodes=new Map();
+  paths.forEach((path,pathIndex)=>{
+    for(let i=0;i<path.length;i++){
+      const point=path[i];
+      if(point.node===null) continue;
+      if(!mappedNodes.has(point.node)) mappedNodes.set(point.node,[]);
+      mappedNodes.get(point.node).push({pathIndex,i,point});
+    }
+  });
+  const junctions=[];
+  const joins=paths.map(()=>[]);
+  for(const shared of mappedNodes.values()){
+    if(new Set(shared.map(entry=>entry.pathIndex)).size<2) continue;
+    const onHighway=shared[0].pathIndex<2;
+    const first=shared[0].point;
+    const y=onHighway?first.y:shared.reduce((total,entry)=>total+entry.point.y,0)/shared.length;
+    let apron=null;
+    if(onHighway){
+      const corners=[];
+      for(const {pathIndex,i} of shared){
+        const path=paths[pathIndex],origin=path[i];
+        for(const direction of [-1,1]){
+          let end=i+direction;
+          if(end<0||end>=path.length) continue;
+          const reach=pathIndex<2?6.3:5.4;
+          while(path[end+direction]&&Math.abs(path[end].distance-origin.distance)<reach) end+=direction;
+          const row=path[end];
+          for(const side of [-1,1]){
+            corners.push({x:row.x+row.nx*row.width*side,z:row.z+row.nz*row.width*side});
+          }
+        }
+      }
+      apron=convexOutline(corners);
+    }
+    junctions.push({x:first.x,z:first.z,y,onHighway,apron});
+    for(const entry of shared) joins[entry.pathIndex].push({index:entry.i,y,onHighway});
+  }
+  paths.forEach((path,pathIndex)=>{
+    for(const point of path){
+      let strongest=0, target=point.y;
+      for(const join of joins[pathIndex]){
+        const distance=Math.abs(path[join.index].distance-point.distance);
+        const strength=1-T.MathUtils.smoothstep(distance,join.onHighway?5:2.6,join.onHighway?19:11);
+        if(strength>strongest){
+          strongest=strength;
+          target=join.y-(join.onHighway&&pathIndex>=2?.007:0);
+        }
+      }
+      point.y=T.MathUtils.lerp(point.y,target,strongest);
+    }
+  });
+
   const index=new Map();
   for(const path of paths){
     for(let i=1;i<path.length;i++){
@@ -89,13 +169,12 @@ export async function buildApproaches({data,scene,start,end,grade,sampleHeight,r
     }
   }
 
-  function nearest(x,z,highwayOnly=false){
+  function nearest(x,z){
     const entries=index.get(Math.floor(x/cell)+','+Math.floor(z/cell));
     if(!entries) return null;
     let bestSq=Infinity, closest=null;
     for(const entry of entries){
       const {a,dx,dz,lengthSq}=entry;
-      if(highwayOnly&&a.width!==halfRoadWidth) continue;
       const t=clamp(((x-a.x)*dx+(z-a.z)*dz)/lengthSq,0,1);
       const px=a.x+dx*t,pz=a.z+dz*t;
       const distanceSq=(x-px)**2+(z-pz)**2;
@@ -111,17 +190,19 @@ export async function buildApproaches({data,scene,start,end,grade,sampleHeight,r
       y:T.MathUtils.lerp(a.y,b.y,t),width:a.width,area:a.area};
   }
 
-  for(const street of sideStreets){
-    for(const point of street){
-      const highway=nearest(point.x,point.z,true);
-      if(!highway||highway.distance>=20) continue;
-      const merge=1-T.MathUtils.smoothstep(highway.distance,halfRoadWidth+1,20);
-      const gradeAtJunction=highway.y-.015*Math.min(highway.distance,halfRoadWidth);
-      point.y=T.MathUtils.lerp(point.y,gradeAtJunction-.008,merge);
-    }
-  }
-
   const paved=new T.MeshStandardMaterial({map:roadTexture,roughness:1,side:T.DoubleSide});
+  for(const junction of junctions){
+    if(!junction.apron) continue;
+    const outline=junction.apron.map(({x,z})=>new T.Vector2(x,-z));
+    const geometry=new T.ShapeGeometry(new T.Shape(outline));
+    const position=geometry.attributes.position, uv=geometry.attributes.uv;
+    for(let i=0;i<position.count;i++) setPavementUV(uv,i,position.getX(i),-position.getY(i));
+    const apron=new T.Mesh(geometry,paved);
+    apron.rotation.x=-Math.PI/2;
+    apron.position.y=junction.y+.018;
+    apron.receiveShadow=true;
+    scene.add(apron);
+  }
   const shoulder=new T.MeshStandardMaterial({color:0x84765b,roughness:1,side:T.DoubleSide});
   const marking=new T.MeshStandardMaterial({color:0xc7c5b2,roughness:1,side:T.DoubleSide});
   const edgePaint=new T.MeshStandardMaterial({color:0xd6a737,roughness:1,side:T.DoubleSide});
@@ -148,8 +229,13 @@ export async function buildApproaches({data,scene,start,end,grade,sampleHeight,r
     addRibbon([path],paved,scene,-width,0);
     addRibbon([path],paved,scene,0,width);
     if(main){
-      addRibbon(dashes(path,9),marking,scene,-.05,.05,.009);
-      const edges=dashes(path,4);
+      const center=dashes(path,9).filter(([p])=>!junctions.some(j=>
+        j.apron&&Math.hypot(p.x-j.x,p.z-j.z)<7.3
+      ));
+      addRibbon(center,marking,scene,-.05,.05,.009);
+      const edges=dashes(path,4).filter(([p])=>!junctions.some(j=>
+        j.onHighway&&Math.hypot(p.x-j.x,p.z-j.z)<6.5
+      ));
       addRibbon(edges,edgePaint,scene,-width+.13,-width+.23,.008);
       addRibbon(edges,edgePaint,scene,width-.23,width-.13,.008);
     }
@@ -263,5 +349,23 @@ export async function buildApproaches({data,scene,start,end,grade,sampleHeight,r
     const p=path[index],n=path[index+1];
     return {x:p.x,z:p.z,yaw:Math.atan2(p.x-n.x,p.z-n.z),pitch:.03};
   }
-  return {nearest,addRoadsideGround,townStop:spot(west,89),eastStop:spot(east,228)};
+  function junctionGrade(x,z,terrainY){
+    let y=terrainY;
+    for(const junction of junctions){
+      const distanceSq=(x-junction.x)**2+(z-junction.z)**2;
+      if(distanceSq>=42**2) continue;
+      const blend=1-T.MathUtils.smoothstep(Math.sqrt(distanceSq),23,42);
+      y=Math.min(y,T.MathUtils.lerp(terrainY,junction.y-.45,blend));
+    }
+    return y;
+  }
+  function junctionHeight(x,z){
+    const point={x,z};
+    for(const {x:cx,z:cz,y,apron} of junctions){
+      if(!apron||(x-cx)**2+(z-cz)**2>12**2) continue;
+      if(apron.every((a,i)=>cross(a,apron[(i+1)%apron.length],point)>=-1e-5)) return y+.018;
+    }
+    return null;
+  }
+  return {nearest,addRoadsideGround,junctionGrade,junctionHeight,townStop:spot(west,89),eastStop:spot(east,228)};
 }
