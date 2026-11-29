@@ -57,7 +57,7 @@ const material = (color, extra) => new T.MeshStandardMaterial({color,...extra});
 const cube = new T.BoxGeometry();
 const concrete = material(0x9e9a86);
 const steel = material(0x718174,{metalness:.35,roughness:.55});
-const rail = material(0x777d72,{metalness:.28});
+const rail = material(0xaaa7a0,{metalness:.3,roughness:.76});
 const stay = material(0xa6a6a0,{metalness:.25});
 const joint = material(0x504d45);
 const towerSeam = material(0x566960);
