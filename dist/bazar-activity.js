@@ -98,6 +98,61 @@ function makePerson(index,{woman=false,helmet=false,detailed=false}={}){
   return {model:person,limbs};
 }
 
+function makeCow(index){
+  const model=new T.Group();
+  model.name='Grazing cow';
+  const coat=[0x966143,0xb9a486,0xc1ac85,0x625547][index%4];
+  const dark=[0x6c4938,0x716151,0x8c715d,0x403733][index%4];
+  piece(model,coat,0,1.00,-.05,.37,.38,.74,roundForm);
+  piece(model,coat,0,1.12,.37,.29,.34,.39,roundForm);
+  piece(model,dark,0,.94,-.72,.039,.44,.044,roundedBox).rotation.x=.25;
+  piece(model,dark,0,.73,-.77,.058,.12,.058,roundForm);
+  for(const x of [-.225,.225]){
+    for(const z of [-.52,.43]){
+      piece(model,coat,x,.65,z,.15,.55,.18,roundedBox);
+      piece(model,dark,x,.27,z+.023,.105,.44,.108,roundedBox);
+      piece(model,0x3b3430,x,.083,z+.044,.129,.135,.15,roundedBox);
+    }
+  }
+  const head=new T.Group();
+  head.position.set(0,1.18,.48);
+  model.add(head);
+  piece(head,coat,0,-.03,.17,.25,.27,.43,roundForm);
+  piece(head,dark,0,-.086,.46,.158,.116,.19,roundForm);
+  piece(head,0x5c4840,0,-.095,.577,.124,.065,.051,roundForm);
+  for(const side of [-1,1]){
+    piece(head,coat,side*.219,.092,.18,.134,.054,.083,roundForm).rotation.z=side*.24;
+    piece(head,0xc1b39f,side*.125,.225,.115,.043,.145,.042,roundForm).rotation.z=-side*.37;
+    piece(head,0x27231e,side*.151,.048,.36,.028,.028,.028,roundForm);
+  }
+  return {model,head};
+}
+
+function makeBoatRider(index,raft,seat){
+  const rider=makePerson(index,{woman:index%2===0});
+  rider.model.position.set(seat.x,seat.y-.84,seat.z);
+  rider.model.rotation.y=Math.PI;
+  const vest=index%2===0?0xe2a23d:0xd36337;
+  for(const side of [-1,1]){
+    piece(rider.model,vest,side*.077,1.19,.112,.14,.33,.075,roundedBox);
+    piece(rider.model,0x383e38,side*.077,1.13,.154,.14,.033,.016);
+  }
+  piece(rider.model,vest,0,1.19,-.118,.286,.31,.066,roundedBox);
+  for(const {arm,leg} of rider.limbs){
+    leg.rotation.x=-1.12;
+    leg.scale.y=.70;
+    arm.rotation.x=raft?-1.12:-.67;
+  }
+  if(raft){
+    const hand=rider.limbs[seat.side>0?0:1].arm;
+    const shaft=piece(hand,0x84755a,0,-.31,0,.028,1.16,.028);
+    shaft.rotation.z=seat.side*.91;
+    piece(shaft,0xc38030,0,-.53,0,5.2,.25,1.6,roundedBox);
+    return {model:rider.model,paddleArm:hand};
+  }
+  return {model:rider.model,paddleArm:null};
+}
+
 function makeBicycle(color,index,detailed=false){
   const model=new T.Group();
   model.name=detailed?'Detailed bicycle':'Bicycle';
@@ -241,7 +296,7 @@ function selectModel(actor,detailed,group,build){
   return actor.variant;
 }
 
-export function createBazarActivity({scene,roadPose,trafficRoute,stalls,townContains}){
+export function createBazarActivity({scene,roadPose,trafficRoute,bridgeLength,boatTrips,meadowCows,stalls,townContains}){
   const group=new T.Group();
   group.name='Chisapani Bazar activity';
   scene.add(group);
@@ -276,14 +331,30 @@ export function createBazarActivity({scene,roadPose,trafficRoute,stalls,townCont
     {street:9,start:9,end:181,lateral:.56,count:6},
     {street:10,start:10,end:131,lateral:.83,count:5}
   ];
+  // Spread pairs along the whole deck so the ends and viewing stops stay populated.
+  const bridgeSections=Math.ceil(bridgeLength/72);
+  const sectionLength=bridgeLength/bridgeSections;
+  for(let section=0;section<bridgeSections;section++){
+    footRoutes.push({street:null,start:6+section*sectionLength,
+      end:Math.min(bridgeLength-6,(section+1)*sectionLength-2),lateral:4.15,count:4,
+      section});
+  }
   const walkers=[];
   for(const route of footRoutes){
     for(let n=0;n<route.count;n++){
       const index=walkers.length;
-      walkers.push({route,index,woman:(n+route.street+1)%2===0,side:n%2?1:-1,
-        offset:(n+.32)*(route.end-route.start)*2/route.count,pose:null,direction:1});
+      const onBridge=route.street===null;
+      const woman=onBridge?(Math.floor(n/2)+route.section)%2===0:(n+route.street+1)%2===0;
+      const cycle=onBridge?[.10,.38,.65,.93][n]:(n+.32)/route.count;
+      walkers.push({route,index,woman,side:n%2?1:-1,
+        offset:cycle*(route.end-route.start)*2,pose:null,direction:1});
     }
   }
+  const livestock=meadowCows.map((pose,index)=>({pose,index,cow:null}));
+  const boats=boatTrips.map((trip,index)=>({...trip,index,model:null,riders:[]}));
+  const boatPoint=new T.Vector2();
+  const boatTangent=new T.Vector2();
+  const boatPose={x:0,y:0,z:0};
   const vendors=stalls.slice(0,14).map((pose,index)=>({pose,index:index+2,woman:index%2===0}));
   const frustum=new T.Frustum();
   const viewProjection=new T.Matrix4();
@@ -320,6 +391,10 @@ export function createBazarActivity({scene,roadPose,trafficRoute,stalls,townCont
     const phase=wrap(seconds*(.92+(index%3)*.14)+offset,length*2);
     walker.direction=phase<length?1:-1;
     const station=route.start+(walker.direction>0?phase:length*2-phase);
+    if(route.street===null){
+      walker.pose=trafficRoute.pose(station,side*route.lateral);
+      return;
+    }
     let pose=roadPose(station,side*route.lateral,route.street);
     if(pose&&townContains(pose.x,pose.z)){
       pose=roadPose(station,0,route.street);
@@ -373,6 +448,47 @@ export function createBazarActivity({scene,roadPose,trafficRoute,stalls,townCont
         if(!wheels) continue;
         for(const wheel of wheels) wheel.rotation.x=travel/.344;
         for(const {leg,side} of limbs) leg.rotation.x=-.81+side*.24*Math.sin(travel*1.45);
+      }
+      for(const animal of livestock){
+        if(!inView(animal.pose,camera)){
+          if(animal.cow?.model.parent===group) group.remove(animal.cow.model);
+          continue;
+        }
+        animal.cow??=makeCow(animal.index);
+        const {model,head}=animal.cow;
+        if(model.parent!==group){
+          group.add(model);
+          applyPose(model,animal.pose,1);
+          model.scale.setScalar(.88+(animal.index%4)*.055);
+        }
+        const grazing=.58+.34*Math.sin(seconds*.49+animal.index*1.75);
+        head.rotation.x=.11+grazing*.94;
+        head.rotation.y=.10*Math.sin(seconds*.76+animal.index);
+      }
+      for(const boat of boats){
+        const phase=wrap(boat.phase+seconds*boat.speed/boat.length,1);
+        boat.path.getPointAt(phase,boatPoint);
+        boatPose.x=boatPoint.x;
+        boatPose.z=boatPoint.y;
+        boatPose.y=boat.waterLevel(boatPose.z);
+        if(!inView(boatPose,camera)){
+          if(boat.model?.parent===group) group.remove(boat.model);
+          continue;
+        }
+        if(!boat.model){
+          boat.model=boat.createHull();
+          boat.model.name=boat.raft?'Raft ride':'Motorboat ride';
+          boat.riders=boat.seats.map((seat,index)=>makeBoatRider(index+boat.index,boat.raft,seat));
+          for(const rider of boat.riders) boat.model.add(rider.model);
+        }
+        if(boat.model.parent!==group) group.add(boat.model);
+        boat.path.getTangentAt(phase,boatTangent);
+        boat.model.position.set(boatPose.x,boatPose.y+Math.sin(seconds*2+boat.index)*.035,boatPose.z);
+        boat.model.rotation.set(Math.sin(seconds*1.4+boat.index)*.018,
+          Math.atan2(-boatTangent.x,-boatTangent.y),Math.sin(seconds*1.6+boat.index)*.025,'YXZ');
+        for(const [index,{paddleArm}] of boat.riders.entries()){
+          if(paddleArm) paddleArm.rotation.x=-1.10+Math.sin(seconds*3.7+index*1.25)*.31;
+        }
       }
       const sampleOffscreen=seconds>=nextWalkSample;
       if(sampleOffscreen) nextWalkSample=seconds+.25;

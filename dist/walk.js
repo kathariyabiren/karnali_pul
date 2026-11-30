@@ -4,7 +4,7 @@ import {addVegetation} from './vegetation.js?v=simple-bazar-trees';
 import {createBoat,raftLength,raftWidth} from './boat.js?v=blue-rd365xl';
 import {createBoat as createMotorboat} from './motorboat.js';
 import {addPavementDetail,buildApproaches,setPavementUV} from './approaches.js?v=bridge-traffic';
-import {createBazarActivity} from './bazar-activity.js?v=bazar-model-detail';
+import {createBazarActivity} from './bazar-activity.js?v=visible-bridge-and-river-activity';
 import {buildChisapani} from './town.js?v=storefront-signs';
 import {createIrrigationIntake} from './irrigation.js';
 
@@ -714,8 +714,6 @@ async function runWalkthrough(){
   const townContains=await buildChisapani({scene,footprints:mapData.buildings,
     heightAt:meshHeight,
     roadNear:highways.nearest,random,onFruitStall:stall=>stalls.push(stall)});
-  const activity=createBazarActivity({scene,roadPose:highways.roadPose,trafficRoute:highways.trafficRoute,townContains,
-    stalls:stalls.sort((a,b)=>Math.hypot(a.x+455,a.z)-Math.hypot(b.x+455,b.z))});
   function sampleVegetationGround(x,z){
     if(irrigation.contains(x,z)||(Math.abs(z)<15&&x>xStart-55&&x<xEnd+55)) return null;
     const road=highways.nearest(x,z);
@@ -952,13 +950,56 @@ async function runWalkthrough(){
     if(u<1||v<1||u>=gridWidth-1||v>=gridHeight-1) return false;
     return maskPixels[pixelIndex(u,v)]>=200&&ground(u,v,x,z)<waterLevel(z)-.08;
   }
-  function hullClearsBank(x,z,heading){
+  function hullClearsBank(x,z,heading,vessel=craft){
     const fx=-Math.sin(heading),fz=-Math.cos(heading);
-    const {bow,stern,side}=craft;
+    const {bow,stern,side}=vessel;
     return canNavigate(x,z)&&canNavigate(x+fx*bow,z+fz*bow)
       &&canNavigate(x-fx*stern,z-fz*stern)
       &&canNavigate(x+fz*side,z-fx*side)&&canNavigate(x-fz*side,z+fx*side);
   }
+  const boatTrips=[
+    {raft:true,x:-203,z:52,width:26,length:102,speed:2.2,phase:.78},
+    {raft:false,x:-146,z:-20,width:25,length:109,speed:4.1,phase:.64},
+    {raft:true,x:-256,z:-37,width:14,length:31,speed:1.9,phase:.83}
+  ].flatMap(({raft,x,z,width,length,speed,phase})=>{
+    const vessel=boats[raft?'raft':'motorboat'];
+    const hull=raft?createBoat:createMotorboat;
+    // Check each loop against the same shore and obstacles used by the player.
+    for(const scale of [1,.8,.6]){
+      const path=new T.EllipseCurve(x,z,width*scale,length*scale,0,2*Math.PI);
+      const clear=path.getSpacedPoints(240).every(({x,y},index)=>{
+        const tangent=path.getTangentAt(index/240);
+        return hullClearsBank(x,y,Math.atan2(-tangent.x,-tangent.y),vessel);
+      });
+      if(clear){
+        const seats=raft?[{x:.30,y:.31,z:-.49,side:1},{x:-.30,y:.31,z:.50,side:-1}]:
+          [{x:-.38,y:.30,z:-1.05},{x:.39,y:.30,z:.61},{x:.23,y:.30,z:1.92}];
+        return [{raft,path,length:path.getLength(),speed,phase,waterLevel,createHull:hull,seats}];
+      }
+    }
+    return [];
+  });
+  const meadowCows=[];
+  for(const [station,lateral] of [[-307,31],[-355,-49],[603,27],[685,-34],[757,36],[800,-43]]){
+    const meadow=highways.trafficRoute.pose(station,lateral);
+    if(!meadow) continue;
+    let herdSize=0;
+    for(const [dx,dz] of [[0,0],[6,4],[-7,5],[8,-7],[-5,-7],[0,10],[13,0],[-12,-3]]){
+      const x=meadow.x+dx,z=meadow.z+dz;
+      const ground=sampleTerrainMesh(x,z);
+      const road=highways.nearest(x,z);
+      if(!ground||ground.y<waterLevel(z)+2||ground.rise>8||irrigation.contains(x,z)||
+        !road||road.distance<road.width+6||road.distance>57||
+        [[0,0],[-2,0],[2,0],[0,-2],[0,2]].some(([a,b])=>townContains(x+a,z+b))) continue;
+      const index=meadowCows.length;
+      meadowCows.push({x,y:ground.y,z,yaw:index*2.4});
+      if(++herdSize>=4) break;
+    }
+  }
+  const activity=createBazarActivity({scene,roadPose:highways.roadPose,trafficRoute:highways.trafficRoute,
+    bridgeLength:xEnd-xStart,boatTrips,meadowCows,townContains,
+    stalls:stalls.sort((a,b)=>Math.hypot(a.x+455,a.z)-Math.hypot(b.x+455,b.z))});
+
   function sail(dt,throttle,steering,boost){
     const desiredSpeed=throttle*(throttle<0?3.6:boost?craft.boost:craft.forward);
     boatSpeed=T.MathUtils.damp(boatSpeed,desiredSpeed,throttle===0?2.2:1.8,dt);
@@ -998,7 +1039,7 @@ async function runWalkthrough(){
 
   const stops=[
     {x:-321,z:0,yaw:-Math.PI/2,pitch:.03},
-    {x:-151,z:-4.35,yaw:.66,pitch:-.13},
+    {x:-151,z:-4.35,yaw:.66,pitch:-.30},
     {x:-21,z:0,yaw:-Math.PI/2,pitch:.65},
     {x:171,z:0,yaw:Math.PI/2,pitch:.07},
     highways.townStop,highways.eastStop
@@ -1141,7 +1182,7 @@ async function runWalkthrough(){
     alive=!alive;
     activity.setVisible(alive);
     activityButton.setAttribute('aria-pressed',String(alive));
-    activityButton.textContent=alive?'Bazar: Alive':'Bazar: Static';
+    activityButton.textContent=alive?'Scene: Alive':'Scene: Static';
     canvas.focus({preventScroll:true});
   });
   $('#start-boat').addEventListener('click',()=>{jump(0);setMode('boat');});
