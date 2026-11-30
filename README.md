@@ -50,6 +50,8 @@ The [official archive](https://dor.gov.np/home/publication/qrdc-standard-and-oth
 
 - **Part 2, PDF pages 19–20, and Part 3, PDF pages 12–13.** The deck stay anchors use the illustrated top-chord gussets, transverse pins, protected U-bolt legs, socket collars, and separate cable protection covers. The finish follows the [2020 bridge inspection photos](https://www.iot.ac.jp/building/ohgaki/info/3359/). The PP96–99 elevation (Part 3, PDF page 20) shows the compact, upright gussets at the Bardiya end, with inclined sockets following the stays above the pins. The U-bolt legs sit above and below the stay axis in the vertical plane through each cable. Small dimensions and the cover lengths are visual estimates.
 
+The visible steel uses separate photo-matched finishes for the pale green deck truss and muted green-grey tower. Typical modeled section envelopes, in depth × width, are approximately 470 × 460 mm for upper chords, 360 × 440 mm for lower chords, 350 × 250 mm for diagonals, and 700 × 280 mm for floor beams. The Part 3 elevation and split section supply the visible proportions and the 3.0 m typical truss depth. Flanges, webs and member-to-member section differences are simplified where the scans are unclear.
+
 ### Side-by-side verification
 
 Open **Compare with the drawings** from the game’s opening screen, or visit http://127.0.0.1:4173/compare.html while the local server is running. The viewer uses orthographic cuts of the same model used in the game.

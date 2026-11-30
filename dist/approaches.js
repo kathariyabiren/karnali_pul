@@ -1,4 +1,5 @@
 import * as T from 'three';
+import {noiseSource} from './landscape.js?v=aerial-and-steel';
 
 const cell=48;
 const clamp=T.MathUtils.clamp;
@@ -8,6 +9,24 @@ const devanagari='700 88px "Noto Sans Devanagari"';
 
 export function setPavementUV(uv,index,x,z){
   uv.setXY(index,x/12,z/6);
+}
+
+export function addPavementDetail(surface){
+  surface.onBeforeCompile=shader=>{
+    shader.vertexShader=`varying vec2 pavementPosition;\n${shader.vertexShader}`
+      .replace('#include <begin_vertex>',`#include <begin_vertex>
+        pavementPosition=(modelMatrix*vec4(transformed,1.)).xz;`);
+    shader.fragmentShader=`
+      varying vec2 pavementPosition;
+      ${noiseSource}
+      ${shader.fragmentShader}
+    `.replace('#include <map_fragment>',`#include <map_fragment>
+      vec2 asphalt=pavementPosition;
+      float coarse=valueNoise(asphalt*.37);
+      float irregular=valueNoise(rotateNoise(asphalt)*1.48+coarse*3.);
+      float detail=1.-smoothstep(.18,.85,max(length(dFdx(asphalt)),length(dFdy(asphalt))));
+      diffuseColor.rgb*=.91+coarse*.19+(irregular-.5)*.16*detail;`);
+  };
 }
 
 function makePath(points,{sampleHeight,joinHeight,width,area}){
@@ -197,6 +216,7 @@ export async function buildApproaches({data,scene,start,end,grade,sampleHeight,r
   }
 
   const paved=new T.MeshStandardMaterial({map:roadTexture,roughness:1,side:T.DoubleSide});
+  addPavementDetail(paved);
   for(const junction of junctions){
     if(!junction.apron) continue;
     const outline=junction.apron.map(({x,z})=>new T.Vector2(x,-z));

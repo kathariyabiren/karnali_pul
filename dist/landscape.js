@@ -1,6 +1,6 @@
 import * as T from 'three';
 
-const noiseSource = `
+export const noiseSource = `
   #ifndef LANDSCAPE_NOISE
   #define LANDSCAPE_NOISE
   float hashCell(vec2 cell){

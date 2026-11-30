@@ -1,8 +1,8 @@
 import * as T from 'three';
-import {addCloudShadows,addTerrainDetail,cloudShadowSource,createSkyMaterial} from './landscape.js?v=cloud-shadows';
+import {addCloudShadows,addTerrainDetail,cloudShadowSource,createSkyMaterial} from './landscape.js?v=aerial-and-steel';
 import {addVegetation} from './vegetation.js?v=cloud-shadows';
 import {createBoat} from './boat.js';
-import {buildApproaches,setPavementUV} from './approaches.js';
+import {addPavementDetail,buildApproaches,setPavementUV} from './approaches.js?v=aerial-and-steel';
 import {buildChisapani} from './town.js';
 import {createIrrigationIntake} from './irrigation.js';
 
@@ -56,11 +56,12 @@ const deckSurface=(x,z)=>grade(x)-.015*Math.abs(z);
 const material = (color, extra) => new T.MeshStandardMaterial({color,...extra});
 const cube = new T.BoxGeometry();
 const concrete = material(0x9e9a86);
-const steel = material(0x718174,{metalness:.35,roughness:.55});
+const steel = material(0xb7c99e,{metalness:.19,roughness:.67});
+const pylonPaint = material(0x8fa899,{metalness:.21,roughness:.66});
 const rail = material(0xaaa7a0,{metalness:.3,roughness:.76});
 const stay = material(0xa6a6a0,{metalness:.25});
 const joint = material(0x504d45);
-const towerSeam = material(0x566960);
+const towerSeam = material(0x6b8477);
 const marker = material(0xb45634);
 const markerShape = new T.SphereGeometry(1,10,7);
 const lamp = material(0x676d64);
@@ -221,6 +222,33 @@ function addDeckAnchorage(x,pin,towerPoint,diameter){
   }
 }
 
+// Typical nominal sections from the truss elevation and cross section.
+const trussSection={
+  upper:[.47,.46,.027,.022],lower:[.36,.44,.025,.019],
+  diagonal:[.35,.25,.017,.012],vertical:[.23,.24,.016,.011],
+  floor:[.70,.28,.026,.015],crossTie:[.22,.24,.016,.012],
+  bottomBrace:[.23,.20,.015,.011],deep:[.39,.44,.026,.022]
+};
+const acrossDeck=new T.Vector3(0,0,1);
+const alongDeckAxis=new T.Vector3(1,0,0);
+function sectionBeam(surface,a,b,[depth,width,flange,web]){
+  const start=new T.Vector3(...a),end=new T.Vector3(...b);
+  const axis=end.clone().sub(start);
+  const length=axis.length();
+  axis.divideScalar(length);
+  const transverse=Math.abs(axis.z)>.8?alongDeckAxis:acrossDeck;
+  const across=transverse.clone().addScaledVector(axis,-transverse.dot(axis)).normalize();
+  const normal=axis.clone().cross(across);
+  // For horizontal cross beams, the web depth is vertical.
+  const rotation=new T.Quaternion().setFromRotationMatrix(new T.Matrix4().makeBasis(normal,axis,across));
+  const center=start.lerp(end,.5);
+  piece(cube,surface,...center,depth-2*flange,length,web,rotation);
+  for(const side of [-1,1]){
+    const flangeCenter=center.clone().addScaledVector(normal,side*(depth-flange)/2);
+    piece(cube,surface,...flangeCenter,flange,length,width,rotation);
+  }
+}
+
 function roadTexture(){
   const image=document.createElement('canvas');
   image.width=512;
@@ -230,10 +258,9 @@ function roadTexture(){
   for(let y=0;y<image.height;y++){
     for(let x=0;x<image.width;x++){
       const i=(y*image.width+x)*4;
-      const mottling=7*Math.sin(x*.061+Math.sin(y*.035)*3)+4*Math.sin(y*.174-x*.117);
       const grit=(random()-.5)*24+(random()<.037?random()*35:0);
-      const gray=110+mottling+grit;
-      pixels.data.set([gray,gray*.96,gray*.89,255],i);
+      const gray=115+grit;
+      pixels.data.set([gray,gray*.98,gray*.945,255],i);
     }
   }
   ctx.putImageData(pixels,0,0);
@@ -259,10 +286,13 @@ function deckStrip(start,end,left,right,surface,offset=0,downward=false){
   mesh.receiveShadow=true;
   bridge.add(mesh);
 }
-const roadway=material(0xffffff,{map:roadTexture()});
+const roadway=material(0xffffff,{map:roadTexture(),roughness:1});
+addPavementDetail(roadway);
+const configurePavement=roadway.onBeforeCompile;
 // Nepal Department of Roads Traffic Signs Manual, F5 (rural) and F9.
 // Paint is shaded as part of the crowned pavement and receives bridge shadows.
 roadway.onBeforeCompile=shader=>{
+  configurePavement.call(roadway,shader);
   shader.vertexShader=`
     varying vec2 roadPosition;
     ${shader.vertexShader}
@@ -332,7 +362,7 @@ function taperedBox(stations,side){
   const faces=geometry.toNonIndexed();
   geometry.dispose();
   faces.computeVertexNormals();
-  const mesh=new T.Mesh(faces,steel);
+  const mesh=new T.Mesh(faces,pylonPaint);
   mesh.castShadow=mesh.receiveShadow=true;
   bridge.add(mesh);
 }
@@ -349,15 +379,15 @@ for(const side of [-1,1]){
     for(const h of [.37,.80,1.23]) alongDeck(rail,x,next,walkRail,h,.037,true);
     alongDeck(rail,x,next,roadRail,.38,.065,true);
     alongDeck(concrete,x,next,side*slabEdge,-.11,.225);
-    alongDeck(steel,x,next,edge,bottomChord,.34);
+    sectionBeam(steel,[x,grade(x)+bottomChord,edge],[next,grade(next)+bottomChord,edge],trussSection.lower);
     // The final upper chord turns down into the intermediate chord at PP99.
-    if(x<170) alongDeck(steel,x,next,edge,topChord,.34);
+    if(x<170) sectionBeam(steel,[x,grade(x)+topChord,edge],[next,grade(next)+topChord,edge],trussSection.upper);
     const lowAtStart=(x-xStart)%10===0;
     const y0=lowAtStart?bottomChord:topChord, y1=lowAtStart?topChord:bottomChord;
-    beam(steel,[x,grade(x)+y0,edge],[next,grade(next)+y1,edge],.22);
-    beam(steel,[x,grade(x)+bottomChord,edge],[x,grade(x)+topChord,edge],.18);
-    box(steel,x,grade(x)+topChord,edge,.50,.41,.38);
-    box(steel,x,grade(x)+bottomChord,edge,.50,.40,.38);
+    sectionBeam(steel,[x,grade(x)+y0,edge],[next,grade(next)+y1,edge],trussSection.diagonal);
+    sectionBeam(steel,[x,grade(x)+bottomChord,edge],[x,grade(x)+topChord,edge],trussSection.vertical);
+    box(steel,x,grade(x)+topChord,edge,.60,.51,.49);
+    box(steel,x,grade(x)+bottomChord,edge,.60,.41,.47);
   }
   for(let x=xStart;x<=xEnd;x+=2.5){
     box(rail,x,deckSurface(x,walkRail)+.65,walkRail,.11,1.30,.13);
@@ -406,10 +436,10 @@ for(const z of [-1.65,1.65]){
 }
 for(let x=xStart;x<=xEnd;x+=5){
   const y=grade(x);
-  box(steel,x,y-.61,0,.24,.77,2*trussOffset);
-  box(steel,x,y+bottomChord,0,.20,.23,2*trussOffset);
+  sectionBeam(steel,[x,y-.61,-trussOffset],[x,y-.61,trussOffset],trussSection.floor);
+  sectionBeam(steel,[x,y+bottomChord,-trussOffset],[x,y+bottomChord,trussOffset],trussSection.crossTie);
   for(const side of [-1,1]){
-    beam(steel,[x,y-.99,side*4.22],[x,y+bottomChord+.24,side*.70],.19);
+    sectionBeam(steel,[x,y-.99,side*4.22],[x,y+bottomChord+.24,side*.70],trussSection.bottomBrace);
     box(steel,x,y+bottomChord+.16,side*.73,.27,.36,.66);
     box(steel,x,y-.99,side*4.22,.28,.33,.49);
     if(x<xEnd){
@@ -425,16 +455,16 @@ for(let x=xStart;x<=xEnd;x+=5){
 const deepChord=bottomChord-3.6;
 for(const side of [-1,1]){
   const z=side*trussOffset;
-  beam(steel,[150,grade(150)+bottomChord,z],[155,grade(155)+deepChord,z],.29);
+  sectionBeam(steel,[150,grade(150)+bottomChord,z],[155,grade(155)+deepChord,z],trussSection.deep);
   for(let x=155;x<=175;x+=5){
     const base=[x,grade(x)+deepChord,z];
     const mid=[x,grade(x)+bottomChord,z];
-    beam(steel,base,mid,.29);
+    sectionBeam(steel,base,mid,trussSection.diagonal);
     if(x===175) continue;
     const next=x+5, highAtStart=(x-155)%10===0;
-    alongDeck(steel,x,next,z,deepChord,.37);
-    beam(steel,highAtStart?mid:base,
-      [next,grade(next)+(highAtStart?deepChord:bottomChord),z],.27);
+    sectionBeam(steel,base,[next,grade(next)+deepChord,z],trussSection.deep);
+    sectionBeam(steel,highAtStart?mid:base,
+      [next,grade(next)+(highAtStart?deepChord:bottomChord),z],trussSection.diagonal);
   }
 }
 for(let x=155;x<=175;x+=5){
@@ -442,13 +472,13 @@ for(let x=155;x<=175;x+=5){
 }
 for(const [top,bottom,length] of [[91.5,87.0,3.55],[45.7,39.7,3.78]]){
   const height=(top+bottom)/2;
-  box(steel,0,deck+height,0,length,top-bottom,towerOffset(height)*2);
+  box(pylonPaint,0,deck+height,0,length,top-bottom,towerOffset(height)*2);
 }
 const upperTie=-.62, lowerTie=-3.29;
-box(steel,0,deck+upperTie,0,3.55,.46,towerOffset(upperTie)*2);
-box(steel,0,deck+lowerTie,0,3.55,.46,towerOffset(lowerTie)*2);
+box(pylonPaint,0,deck+upperTie,0,3.55,.46,towerOffset(upperTie)*2);
+box(pylonPaint,0,deck+lowerTie,0,3.55,.46,towerOffset(lowerTie)*2);
 for(const side of [-1,1]){
-  beam(steel,[0,deck+upperTie,side*towerOffset(upperTie)],[0,deck+lowerTie,0],.27);
+  beam(pylonPaint,[0,deck+upperTie,side*towerOffset(upperTie)],[0,deck+lowerTie,0],.27);
 }
 box(concrete,0,(deck-7)/2,0,8.4,deck-1,19.0);
 box(concrete,0,-2,0,13,4,22);
@@ -1003,6 +1033,15 @@ async function runWalkthrough(){
     keys.clear();
     canvas.focus({preventScroll:true});
   }
+  $('#bazar-aerial').addEventListener('click',()=>{
+    flightPosition.set(-167,158,225);
+    camera.position.copy(flightPosition);
+    camera.lookAt(-428,21,54);
+    yaw=camera.rotation.y;
+    pitch=camera.rotation.x;
+    keys.clear();
+    canvas.focus({preventScroll:true});
+  });
   document.querySelectorAll('[data-intake-view]').forEach(button=>button.addEventListener('click',showIntake));
   toggleFlight.addEventListener('click',()=>setMode(mode==='walk'?'fly':'walk'));
   document.querySelectorAll('[data-stop]').forEach(button=>{
