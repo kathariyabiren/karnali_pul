@@ -4,7 +4,7 @@ import {addVegetation} from './vegetation.js?v=simple-bazar-trees';
 import {createBoat,raftLength,raftWidth} from './boat.js?v=blue-rd365xl';
 import {createBoat as createMotorboat} from './motorboat.js';
 import {addPavementDetail,buildApproaches,setPavementUV} from './approaches.js?v=bridge-traffic';
-import {createBazarActivity} from './bazar-activity.js?v=bazar-two-wheelers';
+import {createBazarActivity} from './bazar-activity.js?v=bazar-model-detail';
 import {buildChisapani} from './town.js?v=storefront-signs';
 import {createIrrigationIntake} from './irrigation.js';
 

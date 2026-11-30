@@ -9,6 +9,11 @@ bicycleTire.rotateY(Math.PI/2);
 const bicycleRim=new T.TorusGeometry(.308,.008,5,20);
 bicycleRim.rotateY(Math.PI/2);
 const materials=new Map();
+const roundForm=new T.SphereGeometry(1,16,12);
+const boxProfile=new T.Shape().moveTo(-.4,-.4).lineTo(.4,-.4).lineTo(.4,.4).lineTo(-.4,.4).closePath();
+const roundedBox=new T.ExtrudeGeometry(boxProfile,{
+  depth:.8,steps:1,bevelEnabled:true,bevelThickness:.1,bevelSize:.1,bevelSegments:2
+}).translate(0,0,-.4);
 
 function piece(parent,color,x,y,z,w,h,d,geometry=cube){
   let material=materials.get(color);
@@ -25,7 +30,7 @@ function piece(parent,color,x,y,z,w,h,d,geometry=cube){
   return mesh;
 }
 
-function makePerson(index,{woman=false,helmet=false}={}){
+function makePerson(index,{woman=false,helmet=false,detailed=false}={}){
   const person=new T.Group();
   const tops=[0x9b4b3b,0x536b85,0xcbb279,0x5b745e,0x9c6780,0xb3b5a9];
   const trousers=[0x414a51,0x48423c,0x344749,0x555059];
@@ -38,15 +43,18 @@ function makePerson(index,{woman=false,helmet=false}={}){
   const tunic=woman&&style!==2;
   const hair=0x2e261f;
   const shoulder=woman?.187:.204;
-  piece(person,shirt,0,tunic?1.105:1.17,0,woman?.31:.34,tunic?.61:.48,.23);
-  piece(person,tunic?shirt:pants,0,.89,0,.30,.19,.22);
+  const clothing=detailed?roundedBox:cube;
+  const face=detailed?roundForm:sphere;
+  person.name=detailed?'Detailed person':'Simple person';
+  piece(person,shirt,0,tunic?1.105:1.17,0,woman?.31:.34,tunic?.61:.48,.23,clothing);
+  piece(person,tunic?shirt:pants,0,.89,0,.30,.19,.22,clothing);
   if(tunic&&style===0){
     const scarf=scarves[Math.floor(index/5)%scarves.length];
-    piece(person,scarf,-.105,1.165,.115,.092,.46,.028).rotation.z=-.12;
-    piece(person,scarf,-.099,1.365,0,.093,.062,.241);
+    piece(person,scarf,-.105,1.165,.115,.092,.46,.028,clothing).rotation.z=-.12;
+    piece(person,scarf,-.099,1.365,0,.093,.062,.241,clothing);
   }
-  piece(person,skin,0,1.52,.02,.103,.133,.103,sphere);
-  piece(person,helmet?0x333c43:hair,0,1.59,-.006,.108,.086,.108,sphere);
+  piece(person,skin,0,1.52,.02,.103,.133,.103,face);
+  piece(person,helmet?0x333c43:hair,0,1.59,-.006,.108,.086,.108,face);
   if(woman&&!helmet){
     piece(person,hair,0,1.51,-.045,.098,.112,.078,sphere);
     if(style===0){
@@ -55,26 +63,44 @@ function makePerson(index,{woman=false,helmet=false}={}){
       piece(person,hair,.022,1.365,-.109,.035,.161,.032,sphere).rotation.z=.16;
     }
   }
+  if(detailed){
+    piece(person,skin,0,1.40,.006,.046,.086,.047,roundForm);
+    piece(person,skin,0,1.514,.114,.021,.032,.027,roundForm);
+    for(const side of [-1,1]){
+      piece(person,skin,side*.097,1.514,.017,.023,.039,.025,roundForm);
+      if(!helmet) piece(person,0x332923,side*.038,1.549,.111,.015,.008,.006,roundForm);
+    }
+    if(helmet){
+      piece(person,0x232f35,0,1.561,.087,.091,.025,.044,roundForm);
+    }else{
+      const collar=piece(person,tunic?0xc1a780:0x454442,0,1.376,.099,.131,.048,.019,roundedBox);
+      collar.rotation.x=-.2;
+      if(!tunic) piece(person,shirt,0,1.21,.117,.016,.25,.008,roundedBox);
+    }
+  }
   const limbs=[];
   for(const side of [-1,1]){
     const arm=new T.Group();
     arm.position.set(side*shoulder,1.35,0);
     person.add(arm);
-    piece(arm,shirt,0,-.15,0,.095,.32,.095);
-    piece(arm,skin,0,-.32,0,.042,.05,.043,sphere);
+    if(detailed){
+      piece(arm,shirt,0,-.116,0,.103,.249,.103,roundedBox);
+      piece(arm,skin,0,-.265,.006,.039,.094,.039,roundForm);
+    }else piece(arm,shirt,0,-.15,0,.095,.32,.095);
+    piece(arm,skin,0,-.32,.007,.042,.05,.043,face);
     const leg=new T.Group();
     leg.position.set(side*.087,.84,0);
     person.add(leg);
-    piece(leg,pants,0,-.37,0,.133,.74,.15);
-    piece(leg,0x302d2a,0,-.78,.052,.142,.11,.24);
+    piece(leg,pants,0,-.37,0,.133,.74,.15,clothing);
+    piece(leg,0x302d2a,0,-.78,.052,.142,.11,.24,clothing);
     limbs.push({arm,leg,side});
   }
   return {model:person,limbs};
 }
 
-function makeBicycle(color,index){
+function makeBicycle(color,index,detailed=false){
   const model=new T.Group();
-  model.name='Bicycle';
+  model.name=detailed?'Detailed bicycle':'Bicycle';
   const wheels=[];
   for(const z of [-.53,.53]){
     const wheel=new T.Group();
@@ -85,6 +111,7 @@ function makeBicycle(color,index){
     for(let angle=0;angle<Math.PI;angle+=Math.PI/3){
       piece(wheel,0xa7a69d,0,0,0,.009,.60,.008).rotation.x=angle;
     }
+    if(detailed) piece(wheel,0x999d97,0,0,0,.105,.058,.058,tire);
     model.add(wheel);
     wheels.push(wheel);
   }
@@ -101,7 +128,11 @@ function makeBicycle(color,index){
   tube(.344,.53,.97,.36,0x858886);
   piece(model,0x2e2c29,0,.87,-.22,.15,.052,.26);
   piece(model,0x383a39,0,.99,.38,.46,.025,.029);
-  const rider=makePerson(index,{woman:index%2===0,helmet:true});
+  if(detailed){
+    piece(model,0xb2b2a6,0,.44,-.10,.24,.034,.028);
+    piece(model,0x7c2f2a,0,.79,-.42,.078,.057,.046,roundedBox);
+  }
+  const rider=makePerson(index,{woman:index%2===0,helmet:true,detailed});
   rider.model.scale.setScalar(.72);
   rider.model.position.set(0,.23,-.20);
   for(const {arm} of rider.limbs) arm.rotation.x=-1.20;
@@ -109,18 +140,31 @@ function makeBicycle(color,index){
   return {model,wheels,limbs:rider.limbs};
 }
 
-function makeVehicle(type,color){
+function makeVehicle(type,color,detailed=false){
   const vehicle=new T.Group();
-  vehicle.name=type;
+  vehicle.name=detailed?'Detailed '+type:type;
+  const body=detailed?roundedBox:cube;
   const glass=0x45565f, rubber=0x33332e, trim=0xbfc0ad;
   if(type==='motorcycle'){
     for(const z of [-.64,.65]) piece(vehicle,rubber,0,.29,z,.12,.58,.58,tire);
-    piece(vehicle,color,0,.53,.09,.27,.31,.84);
-    piece(vehicle,rubber,0,.77,-.19,.21,.12,.57);
+    piece(vehicle,color,0,.53,.09,.27,.31,.84,body);
+    piece(vehicle,rubber,0,.77,-.19,.21,.12,.57,body);
     piece(vehicle,trim,0,.76,.55,.05,.68,.055).rotation.x=.24;
     piece(vehicle,rubber,0,1.02,.51,.53,.048,.058);
     piece(vehicle,0xe3d8a8,0,.83,.64,.16,.14,.075);
-    const rider=makePerson(1,{helmet:true});
+    if(detailed){
+      for(const z of [-.64,.65]){
+        piece(vehicle,trim,0,.29,z,.155,.37,.37,tire);
+        piece(vehicle,rubber,0,.29,z,.176,.08,.08,tire);
+      }
+      piece(vehicle,0x626763,0,.38,-.02,.25,.22,.27,roundedBox);
+      piece(vehicle,trim,.145,.31,-.32,.085,.08,.61,roundedBox);
+      piece(vehicle,0xa54336,0,.70,-.57,.13,.08,.07,roundedBox);
+      for(const side of [-1,1]){
+        piece(vehicle,rubber,side*.24,1.12,.53,.07,.11,.042,roundedBox);
+      }
+    }
+    const rider=makePerson(1,{helmet:true,detailed});
     rider.model.scale.setScalar(.72);
     rider.model.position.set(0,.17,-.15);
     for(const {arm,leg} of rider.limbs){
@@ -140,33 +184,61 @@ function makeVehicle(type,color){
     for(const z of [-length*.30,length*.32]){
       piece(vehicle,rubber,side*width*.48,radius,z,.24,radius*2,radius*2,tire);
       piece(vehicle,trim,side*width*.545,radius,z,.05,radius*.87,radius*.87,tire);
+      if(detailed) piece(vehicle,0x575c58,side*width*.56,radius,z,.053,radius*.40,radius*.40,tire);
     }
   }
-  piece(vehicle,color,0,deck+.32,0,width,.67,length);
+  piece(vehicle,color,0,deck+.32,0,width,.67,length,body);
   const upperHeight=bus?1.83:truck?1.55:.58;
   const cabLength=bus?length-.14:truck?1.75:2.01;
   const cabZ=truck?length*.30:bus?0:-.08;
   const top=deck+.65+upperHeight;
-  piece(vehicle,color,0,deck+.65+upperHeight/2,cabZ,width*.92,upperHeight,cabLength);
+  piece(vehicle,color,0,deck+.65+upperHeight/2,cabZ,width*.92,upperHeight,cabLength,body);
   const screenY=top-(bus?.57:truck?.51:.34);
   const screenHeight=bus?.91:truck?.69:.42;
-  piece(vehicle,glass,0,screenY,cabZ+cabLength/2+.013,width*.77,screenHeight,.027);
-  piece(vehicle,glass,0,screenY,cabZ-cabLength/2-.013,width*.77,screenHeight,.027);
+  piece(vehicle,glass,0,screenY,cabZ+cabLength/2+.013,width*.77,screenHeight,.027,body);
+  piece(vehicle,glass,0,screenY,cabZ-cabLength/2-.013,width*.77,screenHeight,.027,body);
   const panes=bus?6:truck?1:2;
   for(const side of [-1,1]){
     for(let i=0;i<panes;i++){
       const z=cabZ+cabLength*((i+.5)/panes-.5);
-      piece(vehicle,glass,side*(width*.46+.013),screenY,z,.027,screenHeight,cabLength/panes-.11);
+      piece(vehicle,glass,side*(width*.46+.013),screenY,z,.027,screenHeight,cabLength/panes-.11,body);
     }
     piece(vehicle,0xe5dfb8,side*width*.34,deck+.32,length/2+.014,.24,.16,.04);
     piece(vehicle,0xa0392f,side*width*.36,deck+.28,-length/2-.014,.22,.14,.04);
     if(bus) piece(vehicle,0xe1ca8b,side*(width/2+.012),deck+.47,0,.023,.11,length-.11);
+  }
+  if(detailed){
+    const bumper=0x626963;
+    piece(vehicle,bumper,0,deck+.13,length/2-.015,width*.89,.17,.12,roundedBox);
+    piece(vehicle,bumper,0,deck+.13,-length/2+.015,width*.89,.17,.12,roundedBox);
+    piece(vehicle,0x2e3735,0,deck+.34,length/2-.01,width*.43,.19,.074,roundedBox);
+    piece(vehicle,0xb2b6ae,0,deck+.35,length/2+.032,width*.38,.026,.016);
+    piece(vehicle,0xe4d7ad,0,deck+.16,-length/2-.05,.26,.097,.013,roundedBox);
+    for(const side of [-1,1]){
+      const mirrorZ=cabZ+cabLength*.37;
+      piece(vehicle,bumper,side*width*.49,screenY-.15,mirrorZ,.20,.038,.058,roundedBox);
+      piece(vehicle,0x77878a,side*(width*.54+.04),screenY-.095,mirrorZ,.096,.129,.074,roundedBox);
+      piece(vehicle,trim,side*(width*.46+.02),screenY-screenHeight*.64,
+        cabZ+cabLength*.16,.022,.042,.162,roundedBox);
+    }
   }
   if(truck){
     piece(vehicle,0x777d67,0,deck+.83,-1.01,width*.92,.36,3.72);
     for(const side of [-1,1]) piece(vehicle,0x666d58,side*width*.44,deck+1.1,-1.01,.075,.55,3.72);
   }
   return vehicle;
+}
+
+function selectModel(actor,detailed,group,build){
+  if(!actor.variant||actor.detailed!==detailed){
+    if(actor.variant) group.remove(actor.variant.model);
+    const slot=detailed?'close':'simple';
+    actor[slot]??=build(detailed);
+    actor.variant=actor[slot];
+    actor.detailed=detailed;
+  }
+  if(actor.variant.model.parent!==group) group.add(actor.variant.model);
+  return actor.variant;
 }
 
 export function createBazarActivity({scene,roadPose,trafficRoute,stalls,townContains}){
@@ -176,11 +248,7 @@ export function createBazarActivity({scene,roadPose,trafficRoute,stalls,townCont
   const vehicles=[
     ['bus',0x38756a,1,.12],['motorcycle',0x9b3730,1,.45],['car',0xb8b8ad,1,.78],
     ['truck',0x7e884e,-1,.18],['car',0x4a6c8a,-1,.53],['motorcycle',0x4c6686,-1,.86]
-  ].map(([type,color,direction,offset])=>{
-    const model=makeVehicle(type,color);
-    group.add(model);
-    return {model,direction,offset};
-  });
+  ].map(([type,color,direction,offset])=>({type,color,direction,offset}));
   // Motorcycles use the wider streets. Bicycles can also use the narrower tracks.
   const streetTraffic=[
     {street:0,start:18,end:460,motorcycle:true,offset:.09,color:0x8b3934},
@@ -192,12 +260,7 @@ export function createBazarActivity({scene,roadPose,trafficRoute,stalls,townCont
     {street:7,start:20,end:323,offset:.11,color:0x965052},
     {street:8,start:12,end:251,offset:.71,color:0x699296},
     {street:10,start:12,end:129,offset:.38,color:0x9c753e}
-  ].map((route,index)=>{
-    const cycle=route.motorcycle?{model:makeVehicle('motorcycle',route.color)}:
-      makeBicycle(route.color,index);
-    group.add(cycle.model);
-    return {...route,...cycle};
-  });
+  ].map((route,index)=>({...route,index}));
   // Stations follow the mapped highway, residential lanes, and hillside tracks.
   const footRoutes=[
     {street:-1,start:46,end:420,lateral:4.15,count:14},
@@ -218,10 +281,10 @@ export function createBazarActivity({scene,roadPose,trafficRoute,stalls,townCont
     for(let n=0;n<route.count;n++){
       const index=walkers.length;
       walkers.push({route,index,woman:(n+route.street+1)%2===0,side:n%2?1:-1,
-        offset:(n+.32)*(route.end-route.start)*2/route.count,pose:null,direction:1,person:null});
+        offset:(n+.32)*(route.end-route.start)*2/route.count,pose:null,direction:1});
     }
   }
-  const vendors=stalls.slice(0,14).map((pose,index)=>({pose,index:index+2,woman:index%2===0,person:null}));
+  const vendors=stalls.slice(0,14).map((pose,index)=>({pose,index:index+2,woman:index%2===0}));
   const frustum=new T.Frustum();
   const viewProjection=new T.Matrix4();
   // Include a buffer beyond the viewport so actors can enter without spawning at its edge.
@@ -235,14 +298,19 @@ export function createBazarActivity({scene,roadPose,trafficRoute,stalls,townCont
       frustum.intersectsSphere(activationArea);
   }
 
-  function showPerson(actor,visible){
+  function closeEnough(actor,pose,camera,distance){
+    const {x,y,z}=camera.position;
+    const threshold=distance+(actor.detailed?4:0);
+    return (x-pose.x)**2+(y-pose.y)**2+(z-pose.z)**2<threshold**2;
+  }
+
+  function showPerson(actor,visible,camera){
     if(!visible){
-      if(actor.person?.model.parent===group) group.remove(actor.person.model);
+      if(actor.variant?.model.parent===group) group.remove(actor.variant.model);
       return null;
     }
-    actor.person??=makePerson(actor.index,{woman:actor.woman});
-    if(actor.person.model.parent!==group) group.add(actor.person.model);
-    return actor.person;
+    return selectModel(actor,closeEnough(actor,actor.pose,camera,19),group,
+      detailed=>makePerson(actor.index,{woman:actor.woman,detailed}));
   }
 
   const wrap=T.MathUtils.euclideanModulo;
@@ -274,30 +342,42 @@ export function createBazarActivity({scene,roadPose,trafficRoute,stalls,townCont
     },
     update(seconds,camera){
       if(!group.visible) return;
-      for(const {model,direction,offset} of vehicles){
-        const phase=wrap(seconds*7.6+offset*routeLength,routeLength);
-        const station=direction>0?trafficRoute.start+phase:trafficRoute.end-phase;
-        model.visible=applyPose(model,trafficRoute.pose(station,-direction*1.78),direction);
-      }
       camera.updateMatrixWorld();
       viewProjection.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse);
       frustum.setFromProjectionMatrix(viewProjection);
-      for(const {model,wheels,limbs,street,start,end,motorcycle,offset} of streetTraffic){
+      for(const vehicle of vehicles){
+        const {type,color,direction,offset}=vehicle;
+        const phase=wrap(seconds*7.6+offset*routeLength,routeLength);
+        const station=direction>0?trafficRoute.start+phase:trafficRoute.end-phase;
+        const pose=trafficRoute.pose(station,-direction*1.78);
+        const detailed=inView(pose,camera)&&closeEnough(vehicle,pose,camera,32);
+        const {model}=selectModel(vehicle,detailed,group,close=>({model:makeVehicle(type,color,close)}));
+        model.visible=applyPose(model,pose,direction);
+      }
+      for(const cycle of streetTraffic){
+        const {street,start,end,motorcycle,offset,color,index}=cycle;
         const length=end-start;
         const travel=seconds*(motorcycle?5.1:3.2);
         const phase=wrap(travel+offset*length*2,length*2);
         const direction=phase<length?1:-1;
         const station=start+(direction>0?phase:length*2-phase);
         const pose=roadPose(station,-direction*(motorcycle?.79:.43),street);
-        model.visible=inView(pose,camera)&&!townContains(pose.x,pose.z)&&applyPose(model,pose,direction);
-        if(!model.visible||!wheels) continue;
+        if(!inView(pose,camera)||townContains(pose.x,pose.z)){
+          if(cycle.variant?.model.parent===group) group.remove(cycle.variant.model);
+          continue;
+        }
+        const detailed=closeEnough(cycle,pose,camera,24);
+        const {model,wheels,limbs}=selectModel(cycle,detailed,group,close=>motorcycle
+          ?{model:makeVehicle('motorcycle',color,close)}:makeBicycle(color,index,close));
+        applyPose(model,pose,direction);
+        if(!wheels) continue;
         for(const wheel of wheels) wheel.rotation.x=travel/.344;
         for(const {leg,side} of limbs) leg.rotation.x=-.81+side*.24*Math.sin(travel*1.45);
       }
       const sampleOffscreen=seconds>=nextWalkSample;
       if(sampleOffscreen) nextWalkSample=seconds+.25;
       for(const walker of walkers){
-        const wasActive=walker.person?.model.parent===group;
+        const wasActive=walker.variant?.model.parent===group;
         const sampled=sampleOffscreen||wasActive;
         if(sampled) sampleWalker(walker,seconds);
         let visible=inView(walker.pose,camera);
@@ -305,7 +385,7 @@ export function createBazarActivity({scene,roadPose,trafficRoute,stalls,townCont
           sampleWalker(walker,seconds);
           visible=inView(walker.pose,camera);
         }
-        const person=showPerson(walker,visible);
+        const person=showPerson(walker,visible,camera);
         if(!person) continue;
         applyPose(person.model,walker.pose,walker.direction);
         const swing=Math.sin(seconds*7.4+walker.index*1.3);
@@ -315,7 +395,7 @@ export function createBazarActivity({scene,roadPose,trafficRoute,stalls,townCont
         }
       }
       for(const vendor of vendors){
-        const person=showPerson(vendor,inView(vendor.pose,camera));
+        const person=showPerson(vendor,inView(vendor.pose,camera),camera);
         if(!person) continue;
         applyPose(person.model,vendor.pose,1);
         const gesture=Math.sin(seconds*1.9+(vendor.index-2)*1.7)*.11;
