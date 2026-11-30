@@ -372,9 +372,8 @@ export async function buildApproaches({data,scene,start,end,grade,sampleHeight,r
     scene.add(ground);
   }
 
-  function roadPose(station,lateral,street=false){
-    // Select the first west-bank turnoff, starting at its highway junction.
-    const path=street?sideStreets[0]:west;
+  function roadPose(station,lateral,street=-1){
+    const path=street===-1?west:sideStreets[street];
     if(!path||station<0||station>=path.at(-1).distance) return null;
     let lo=0,hi=path.length-1;
     while(hi-lo>1){

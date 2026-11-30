@@ -105,7 +105,7 @@ function makeVehicle(type,color){
   return vehicle;
 }
 
-export function createBazarActivity({scene,roadPose,stalls}){
+export function createBazarActivity({scene,roadPose,stalls,townContains}){
   const group=new T.Group();
   group.name='Chisapani Bazar activity';
   scene.add(group);
@@ -117,11 +117,27 @@ export function createBazarActivity({scene,roadPose,stalls}){
     group.add(model);
     return {model,direction,offset};
   });
-  const walkers=Array.from({length:14},(_,index)=>{
-    const person=makePerson(index);
-    group.add(person.model);
-    return {...person,street:index>=10,side:index%2?1:-1,index};
-  });
+  // Stations are measured along the sampled OSM ways. The shorter loops
+  // put pedestrians in residential lanes and tracks away from NH01.
+  const footRoutes=[
+    {street:-1,start:76,end:250,lateral:4.15,count:8},
+    {street:0,start:13,end:175,lateral:1.55,count:5},
+    {street:1,start:22,end:213,lateral:.85,count:4},
+    {street:3,start:10,end:105,lateral:.82,count:2},
+    {street:4,start:12,end:103,lateral:.83,count:2},
+    {street:6,start:9,end:104,lateral:.82,count:3},
+    {street:7,start:76,end:300,lateral:1.42,count:6},
+    {street:8,start:12,end:226,lateral:.86,count:4}
+  ];
+  const walkers=[];
+  for(const route of footRoutes){
+    for(let n=0;n<route.count;n++){
+      const index=walkers.length;
+      const person=makePerson(index);
+      group.add(person.model);
+      walkers.push({...person,route,index,side:n%2?1:-1,offset:(n+.32)*(route.end-route.start)*2/route.count});
+    }
+  }
   const vendors=stalls.slice(0,14).map(({x,y,z,yaw},index)=>{
     const person=makePerson(index+2);
     person.model.position.set(x,y,z);
@@ -131,8 +147,12 @@ export function createBazarActivity({scene,roadPose,stalls}){
   });
 
   const wrap=T.MathUtils.euclideanModulo;
-  function place(model,station,lateral,direction,street=false){
-    const pose=roadPose(station,lateral,street);
+  function place(model,station,lateral,direction,street=-1,pedestrian=false){
+    let pose=roadPose(station,lateral,street);
+    if(pedestrian&&pose&&townContains(pose.x,pose.z)){
+      pose=roadPose(station,0,street);
+      if(pose&&townContains(pose.x,pose.z)) return false;
+    }
     if(!pose) return false;
     model.position.set(pose.x,pose.y,pose.z);
     model.rotation.y=pose.yaw+(direction<0?Math.PI:0);
@@ -147,12 +167,12 @@ export function createBazarActivity({scene,roadPose,stalls}){
         const station=direction>0?38+phase:428-phase;
         model.visible=place(model,station,direction*1.78,direction);
       }
-      for(const {model,limbs,street,side,index} of walkers){
-        const length=street?81:180;
-        const phase=wrap(seconds*(.92+(index%3)*.14)+index*22.7,length*2);
+      for(const {model,limbs,route,side,index,offset} of walkers){
+        const length=route.end-route.start;
+        const phase=wrap(seconds*(.92+(index%3)*.14)+offset,length*2);
         const direction=phase<length?1:-1;
-        const station=(street?9:76)+(direction>0?phase:length*2-phase);
-        model.visible=place(model,station,side*(street?2.49:4.15),direction,street);
+        const station=route.start+(direction>0?phase:length*2-phase);
+        model.visible=place(model,station,side*route.lateral,direction,route.street,true);
         const swing=Math.sin(seconds*7.4+index*1.3);
         for(const limb of limbs){
           limb.leg.rotation.x=limb.side*swing*.35;

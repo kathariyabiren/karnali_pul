@@ -3,8 +3,8 @@ import {addCloudShadows,addTerrainDetail,cloudShadowSource,createSkyMaterial} fr
 import {addVegetation} from './vegetation.js?v=simple-bazar-trees';
 import {createBoat,raftLength,raftWidth} from './boat.js?v=blue-rd365xl';
 import {createBoat as createMotorboat} from './motorboat.js';
-import {addPavementDetail,buildApproaches,setPavementUV} from './approaches.js?v=bazar-activity';
-import {createBazarActivity} from './bazar-activity.js';
+import {addPavementDetail,buildApproaches,setPavementUV} from './approaches.js?v=bazar-footpaths';
+import {createBazarActivity} from './bazar-activity.js?v=bazar-footpaths';
 import {buildChisapani} from './town.js?v=bazar-activity';
 import {createIrrigationIntake} from './irrigation.js';
 
@@ -656,7 +656,7 @@ async function runWalkthrough(){
   const townContains=buildChisapani({scene,footprints:mapData.buildings,
     heightAt:meshHeight,
     roadNear:highways.nearest,random,onFruitStall:stall=>stalls.push(stall)});
-  const activity=createBazarActivity({scene,roadPose:highways.roadPose,
+  const activity=createBazarActivity({scene,roadPose:highways.roadPose,townContains,
     stalls:stalls.sort((a,b)=>Math.hypot(a.x+455,a.z)-Math.hypot(b.x+455,b.z))});
   function sampleVegetationGround(x,z){
     if(irrigation.contains(x,z)||(Math.abs(z)<15&&x>xStart-55&&x<xEnd+55)) return null;
