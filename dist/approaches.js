@@ -372,6 +372,25 @@ export async function buildApproaches({data,scene,start,end,grade,sampleHeight,r
     scene.add(ground);
   }
 
+  function roadPose(station,lateral,street=false){
+    // Select the first west-bank turnoff, starting at its highway junction.
+    const path=street?sideStreets[0]:west;
+    if(!path||station<0||station>=path.at(-1).distance) return null;
+    let lo=0,hi=path.length-1;
+    while(hi-lo>1){
+      const mid=(lo+hi)>>1;
+      if(path[mid].distance<=station) lo=mid;
+      else hi=mid;
+    }
+    const a=path[lo],b=path[hi];
+    const t=(station-a.distance)/(b.distance-a.distance);
+    const nx=T.MathUtils.lerp(a.nx,b.nx,t),nz=T.MathUtils.lerp(a.nz,b.nz,t);
+    const x=T.MathUtils.lerp(a.x,b.x,t)+nx*lateral;
+    const z=T.MathUtils.lerp(a.z,b.z,t)+nz*lateral;
+    const y=junctionHeight(x,z)??T.MathUtils.lerp(a.y,b.y,t)-.015*Math.min(Math.abs(lateral),a.width);
+    return {x,y,z,yaw:Math.atan2(nz,-nx)};
+  }
+
   function spot(path,metres){
     const index=path.findIndex(p=>p.distance>=metres);
     const p=path[index],n=path[index+1];
@@ -427,5 +446,5 @@ export async function buildApproaches({data,scene,start,end,grade,sampleHeight,r
       }
     });
   }
-  return {nearest,addRoadsideGround,junctionGrade,junctionHeight,clearJunctionTerrain,townStop:spot(west,89),eastStop:spot(east,228)};
+  return {nearest,roadPose,addRoadsideGround,junctionGrade,junctionHeight,clearJunctionTerrain,townStop:spot(west,89),eastStop:spot(east,228)};
 }

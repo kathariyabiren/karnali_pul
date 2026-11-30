@@ -4,7 +4,7 @@ const wallColors=[0xbca483,0xded8c5,0xa17457,0xb8c8c8,0xd2b789,0x85aaa1,0xc29284
 const roofs=[0x8e989d,0x658688,0x926551,0x677076,0xaaa9a0,0x638899];
 const glass=0x343735;
 
-export function buildChisapani({scene,footprints,heightAt,roadNear,random}){
+export function buildChisapani({scene,footprints,heightAt,roadNear,random,onFruitStall}){
   const positions=[],colors=[],surfaces=[];
   const color=new T.Color();
   function triangle(a,b,c,hex,ribAxis=null){
@@ -180,6 +180,9 @@ export function buildChisapani({scene,footprints,heightAt,roadNear,random}){
           const foot=point((l+r)/2,0,.72);
           const ground=heightAt(foot[0],foot[2])-level;
           const top=ground+.66;
+          const [vendorX,,vendorZ]=point((l+r)/2,0,.22);
+          onFruitStall({x:vendorX,y:heightAt(vendorX,vendorZ),z:vendorZ,
+            yaw:Math.atan2(outward.x,outward.y)});
           block(l,r,ground,top,.43,.96,0x3c6558);
           for(let y=ground+.12;y<top;y+=.12) panel(l+.03,r-.03,y,y+.019,.965,0x263f36);
           for(let u=l+.10;u<r-.07;u+=.16){

@@ -3,8 +3,9 @@ import {addCloudShadows,addTerrainDetail,cloudShadowSource,createSkyMaterial} fr
 import {addVegetation} from './vegetation.js?v=simple-bazar-trees';
 import {createBoat,raftLength,raftWidth} from './boat.js?v=blue-rd365xl';
 import {createBoat as createMotorboat} from './motorboat.js';
-import {addPavementDetail,buildApproaches,setPavementUV} from './approaches.js?v=aerial-and-steel';
-import {buildChisapani} from './town.js';
+import {addPavementDetail,buildApproaches,setPavementUV} from './approaches.js?v=bazar-activity';
+import {createBazarActivity} from './bazar-activity.js';
+import {buildChisapani} from './town.js?v=bazar-activity';
 import {createIrrigationIntake} from './irrigation.js';
 
 const $ = selector => document.querySelector(selector);
@@ -651,9 +652,12 @@ async function runWalkthrough(){
     setTerrainUV:(buffer,index,x,z)=>buffer.setXY(index,worldToU(x,z)/gridWidth,1-worldToV(x,z)/gridHeight)
   });
 
+  const stalls=[];
   const townContains=buildChisapani({scene,footprints:mapData.buildings,
     heightAt:meshHeight,
-    roadNear:highways.nearest,random});
+    roadNear:highways.nearest,random,onFruitStall:stall=>stalls.push(stall)});
+  const activity=createBazarActivity({scene,roadPose:highways.roadPose,
+    stalls:stalls.sort((a,b)=>Math.hypot(a.x+455,a.z)-Math.hypot(b.x+455,b.z))});
   function sampleVegetationGround(x,z){
     if(irrigation.contains(x,z)||(Math.abs(z)<15&&x>xStart-55&&x<xEnd+55)) return null;
     const road=highways.nearest(x,z);
@@ -1071,6 +1075,15 @@ async function runWalkthrough(){
     keys.clear();
     canvas.focus({preventScroll:true});
   });
+  const activityButton=$('#bazar-activity');
+  let alive=true;
+  activityButton.addEventListener('click',()=>{
+    alive=!alive;
+    activity.setVisible(alive);
+    activityButton.setAttribute('aria-pressed',String(alive));
+    activityButton.textContent=alive?'Bazar: Alive':'Bazar: Static';
+    canvas.focus({preventScroll:true});
+  });
   $('#start-boat').addEventListener('click',()=>{jump(0);setMode('boat');});
   $('#board-boat').addEventListener('click',()=>setMode('boat'));
   $('#overview').addEventListener('click',()=>setMode('intro'));
@@ -1172,6 +1185,7 @@ async function runWalkthrough(){
     const skyTime=(now-skyStart)/1000;
     sky.material.uniforms.time.value=skyTime;
     river.material.uniforms.time.value=elapsed;
+    activity.update(elapsed);
     if(mode==='boat'){
       const throttle=held('KeyW','ArrowUp')-held('KeyS','ArrowDown');
       const steering=held('KeyD','ArrowRight')-held('KeyA','ArrowLeft');
