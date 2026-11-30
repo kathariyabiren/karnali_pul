@@ -561,13 +561,20 @@ async function runWalkthrough(){
   function ground(u,v,x,z){
     const y=elevation(u,v);
     const wet=maskPixels[pixelIndex(u,v)]/255;
-    const channel=T.MathUtils.lerp(y,Math.min(y,waterLevel(z)-1.8),wet);
+    const riverY=waterLevel(z);
+    const channel=T.MathUtils.lerp(y,Math.min(y,riverY-1.8),wet);
+    // Keep the tower on a low gravel bar. Taper the cut into the natural
+    // bed beyond the pier while preserving the water mask at its edges.
+    const barDistance=Math.hypot((x-24)/89,(z-10)/105);
+    const barBlend=1-T.MathUtils.smoothstep(barDistance,.67,1.23);
+    const barTop=riverY+3.2+.55*Math.max(0,1-barDistance);
+    const riverbed=T.MathUtils.lerp(channel,Math.min(channel,barTop),barBlend);
     // A coarse DEM can put individual triangles above the road surface.
     // Reserve clearance across a full grid cell on either side of the deck.
     const corridorX=T.MathUtils.smoothstep(x,xStart-86,xStart-62)*
       (1-T.MathUtils.smoothstep(x,xEnd+62,xEnd+86));
     const corridorZ=1-T.MathUtils.smoothstep(Math.abs(z),42,68);
-    const cleared=T.MathUtils.lerp(channel,Math.min(channel,grade(x)-.55),corridorX*corridorZ);
+    const cleared=T.MathUtils.lerp(riverbed,Math.min(riverbed,grade(x)-.55),corridorX*corridorZ);
     if(x>xStart+22&&x<xEnd-22) return cleared;
     const atApproach=Math.max(Math.exp(-(((x-xStart)/32)**2)),Math.exp(-(((x-xEnd)/32)**2)));
     const roadBlend=atApproach*Math.exp(-((z/13)**4));
