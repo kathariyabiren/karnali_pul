@@ -10,7 +10,10 @@ body.walking .shade{background:linear-gradient(0deg,#0a171a78,transparent 20%,tr
 header,footer{position:fixed;left:clamp(18px,4vw,62px);right:clamp(18px,4vw,62px);display:flex;justify-content:space-between;align-items:center;gap:12px;pointer-events:none}
 header{top:clamp(19px,4vw,42px);border-bottom:1px solid #ffffff42;padding-bottom:14px;font-size:13px;font-weight:700;letter-spacing:.15em}
 .brand i{display:inline-block;width:9px;height:9px;border:1px solid var(--lime);margin-right:7px;transform:rotate(45deg)}
-.place{color:#e2efdf;text-align:right}
+.place{color:#e2efdf;text-align:right;margin-left:auto}
+#time-of-day{pointer-events:auto;font:600 13px system-ui;color:inherit;background:#142827;border:1px solid #ffffff55;padding:6px 8px;min-height:36px}
+#time-of-day:focus-visible{outline:2px solid var(--lime);outline-offset:3px}
+@media(max-width:530px){header .place{display:none}}
 main{position:fixed;left:clamp(18px,5vw,82px);bottom:clamp(70px,15vh,160px);max-width:min(380px,86vw)}
 .eyebrow{font-size:12px;letter-spacing:.17em;font-weight:750;color:var(--lime);margin:0 0 13px}
 h1{font:400 clamp(74px,11vw,168px)/.76 Georgia,serif;letter-spacing:-.09em;margin:0 0 .26em}

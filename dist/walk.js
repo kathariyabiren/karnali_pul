@@ -1,5 +1,5 @@
 import * as T from 'three';
-import {addCloudShadows,addTerrainDetail,cloudShadowSource,createSkyMaterial} from './landscape.js?v=aerial-and-steel';
+import {addCloudShadows,addTerrainDetail,cloudShadowSource,createSkyMaterial} from './landscape.js?v=time-of-day';
 import {addVegetation} from './vegetation.js?v=simple-bazar-trees';
 import {createBoat,raftLength,raftWidth} from './boat.js?v=blue-rd365xl';
 import {createBoat as createMotorboat} from './motorboat.js';
@@ -28,7 +28,7 @@ $('#world').append(renderer.domElement);
 const canvas = renderer.domElement;
 scene.fog = new T.FogExp2(0xa9bcc9, .00037);
 
-const sunDirection = new T.Vector3(-.64,.49,.59).normalize();
+const sunDirection = new T.Vector3();
 const sun = new T.DirectionalLight(0xffdfb4, 2.55);
 sun.castShadow = true;
 sun.shadow.mapSize.set(2048,2048);
@@ -36,10 +36,68 @@ sun.shadow.camera.near=1;
 sun.shadow.camera.far=530;
 sun.shadow.normalBias=.06;
 scene.add(sun.target);
-scene.add(sun, new T.HemisphereLight(0xc5dcf6, 0x82755c, 1.36));
+const ambient = new T.HemisphereLight();
+scene.add(sun,ambient);
 
 const sky = new T.Mesh(new T.SphereGeometry(10500,40,24),createSkyMaterial(sunDirection));
 scene.add(sky);
+
+// Directions are in bridge coordinates. Sunrise and sunset light opposite banks.
+const lighting={
+  sunrise:{
+    direction:[.75,.13,-.66], sun:[0xffb981,2.0], ambient:[0xa7bcf0,0x8a6859,.94],
+    fog:[0xb7a9ad,.00047], horizonTint:[.59,.38,.33], zenithTint:[.063,.17,.36],
+    glowTint:[.56,.22,.07], diskTint:[1,.72,.40], cloudTint:[1.03,.72,.72],
+    cloudLight:[1,.72,.57], haloFalloff:10, waterLight:.72, glint:[.92,.55,.30]
+  },
+  afternoon:{
+    direction:[-.64,.49,.59], sun:[0xffdfb4,2.55], ambient:[0xc5dcf6,0x82755c,1.36],
+    fog:[0xa9bcc9,.00037], horizonTint:[.57,.70,.81], zenithTint:[.075,.248,.53],
+    glowTint:[.24,.13,.055], diskTint:[.98,.79,.54], cloudTint:[1,1,1],
+    cloudLight:[.94,.93,.88], haloFalloff:14, waterLight:1, glint:[.87,.68,.43]
+  },
+  sunset:{
+    direction:[-.75,.095,.66], sun:[0xff9a67,1.78], ambient:[0x9bace4,0x87635f,.79],
+    fog:[0xa18c9e,.00046], horizonTint:[.55,.245,.18], zenithTint:[.049,.079,.225],
+    glowTint:[.72,.22,.048], diskTint:[1,.56,.27], cloudTint:[.88,.51,.59],
+    cloudLight:[1,.59,.41], haloFalloff:8, waterLight:.59, glint:[.94,.43,.20]
+  },
+  night:{
+    direction:[.36,.53,-.77], sun:[0xa7bfff,.46], ambient:[0x748cbc,0x515b76,.57],
+    fog:[0x25354b,.00037], horizonTint:[.024,.041,.082], zenithTint:[.004,.010,.032],
+    glowTint:[.04,.073,.15], diskTint:[.73,.82,1], cloudTint:[.065,.088,.15],
+    cloudLight:[.047,.067,.113], haloFalloff:23, waterLight:.19, glint:[.13,.20,.34]
+  }
+};
+const waterLight={value:1};
+const waterGlint={value:new T.Vector3()};
+const waterHaze={value:new T.Color()};
+
+function applyLighting(time){
+  const preset=lighting[time];
+  sunDirection.fromArray(preset.direction).normalize();
+  sun.color.setHex(preset.sun[0]);
+  sun.intensity=preset.sun[1];
+  ambient.color.setHex(preset.ambient[0]);
+  ambient.groundColor.setHex(preset.ambient[1]);
+  ambient.intensity=preset.ambient[2];
+  scene.fog.color.setHex(preset.fog[0]);
+  scene.fog.density=preset.fog[1];
+  const uniforms=sky.material.uniforms;
+  for(const name of ['horizonTint','zenithTint','glowTint','diskTint','cloudTint','cloudLight']){
+    uniforms[name].value.setRGB(...preset[name]);
+  }
+  uniforms.haloFalloff.value=preset.haloFalloff;
+  uniforms.night.value=time==='night'?1:0;
+  waterLight.value=preset.waterLight;
+  waterGlint.value.fromArray(preset.glint);
+  if(time==='afternoon') waterHaze.value.setRGB(.40,.51,.59);
+  else waterHaze.value.copy(scene.fog.color);
+}
+
+const timeSelect=$('#time-of-day');
+applyLighting(timeSelect.value);
+timeSelect.addEventListener('change',()=>applyLighting(timeSelect.value));
 
 let seed=4145;
 function random(){
@@ -710,7 +768,7 @@ async function runWalkthrough(){
       origin:{value:new T.Vector2(originU,originV)},invPixelMeters:{value:1/pixelMeters},
       axis:{value:new T.Vector2(axisEast,axisSouth)},
       reflectionMap:{value:reflectionTarget.texture},reflectionMatrix:{value:reflectionMatrix},
-      wake:{value:new T.Vector4()},wakeStrength:{value:0}
+      wake:{value:new T.Vector4()},wakeStrength:{value:0},waterLight,waterGlint,waterHaze
     },
     vertexShader:`varying vec3 point;varying vec4 reflected;uniform mat4 reflectionMatrix;
       void main(){
@@ -723,7 +781,8 @@ async function runWalkthrough(){
       uniform sampler2D channelMask;uniform sampler2D reflectionMap;
       uniform vec2 origin;uniform float invPixelMeters;uniform vec2 axis;
       uniform vec4 wake;uniform float wakeStrength;
-      uniform float cloudTime;
+      uniform float cloudTime,waterLight;
+      uniform vec3 waterGlint,waterHaze;
       ${cloudShadowSource}
       ${irrigation.footprintShader}
       float hash(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}
@@ -804,7 +863,7 @@ async function runWalkthrough(){
         color+=vec3(.022,.036,.042)*brokenSurface*(1.-smoothstep(.1,.85,view.y));
 
         float shade=cloudShade(point,sun,cloudTime);
-        color*=1.-.25*shade;
+        color*=(1.-.25*shade)*waterLight;
         vec2 projected=reflected.xy/reflected.w*.5+.5;
         float distortion=mix(.043,.20,smoothstep(0.,.46,view.y));
         vec2 reflectionUV=projected+vec2(-slope.x,slope.y)*distortion;
@@ -812,14 +871,14 @@ async function runWalkthrough(){
         float reflectionWeight=smoothstep(0.,.07,min(border.x,border.y))*step(0.,reflected.w);
         float blur=.0032+.0027*(1.-viewNormal);
         vec3 reflection=sampleReflection(clamp(reflectionUV,vec2(.008),vec2(.992)),blur);
-        reflection=mix(vec3(.31,.43,.49),reflection,reflectionWeight);
+        reflection=mix(waterHaze*vec3(.775,.843,.831),reflection,reflectionWeight);
         color=mix(color,reflection*.91,fresnel*(.88-shallow*.28));
 
         float sunDot=max(dot(reflect(-sun,n),view),0.);
-        color+=(pow(sunDot,190.)*.81+pow(sunDot,34.)*.084)*vec3(.87,.68,.43)*(1.-.7*shade);
+        color+=(pow(sunDot,190.)*.81+pow(sunDot,34.)*.084)*waterGlint*(1.-.7*shade);
         float bankBreakup=noise(p*vec2(.25,.14)-vec2(-.065,.21)*time);
         float bankFoam=(1.-smoothstep(.53,.65,channel.g))*smoothstep(.68,.88,bankBreakup);
-        color=mix(color,vec3(.57,.60,.52),bankFoam*.21);
+        color=mix(color,vec3(.57,.60,.52)*waterLight,bankFoam*.21);
         if(wakeStrength>.01){
           float churn=noise(vec2(lengthwise*1.55-time*1.35,across*2.19));
           float propWash=(1.-smoothstep(.38,1.56+max(lengthwise,0.)*.03,crosswise))*tail;
@@ -827,9 +886,9 @@ async function runWalkthrough(){
             *smoothstep(-3.4,-2.,lengthwise)*(1.-smoothstep(.15,2.35,lengthwise));
           float foam=(arms*.61+propWash*.31*wakeStrength+spray*.31*wakeStrength)
             *smoothstep(.26,.81,churn);
-          color=mix(color,vec3(.67,.73,.65),clamp(foam,0.,.74));
+          color=mix(color,vec3(.67,.73,.65)*waterLight,clamp(foam,0.,.74));
         }
-        color=mix(color,vec3(.40,.51,.59),1.-exp(-dist*dist*.00000024));
+        color=mix(color,waterHaze,1.-exp(-dist*dist*.00000024));
         gl_FragColor=vec4(color,1.);
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
@@ -841,6 +900,7 @@ async function runWalkthrough(){
   const previousReflectionPosition=new T.Vector3(Infinity,Infinity,Infinity);
   const previousReflectionRotation=new T.Quaternion();
   let previousReflectionTime=-Infinity;
+  timeSelect.addEventListener('change',()=>{previousReflectionTime=-Infinity;});
   function renderReflection(){
     const cloudTime=sky.material.uniforms.time.value;
     if(cloudTime-previousReflectionTime<.28&&previousReflectionPosition.equals(camera.position)
@@ -1136,7 +1196,7 @@ async function runWalkthrough(){
     button.addEventListener('lostpointercapture',()=>keys.delete(key));
   });
   window.addEventListener('keydown',event=>{
-    if(mode==='intro'||event.ctrlKey||event.metaKey||event.altKey) return;
+    if(mode==='intro'||event.target instanceof HTMLSelectElement||event.ctrlKey||event.metaKey||event.altKey) return;
     if(event.code==='Escape'){
       setMode('intro');
       return;

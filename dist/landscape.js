@@ -78,7 +78,13 @@ export function createSkyMaterial(sun){
   return new T.ShaderMaterial({
     side:T.BackSide,
     depthWrite:false,
-    uniforms:{sun:{value:sun},time:{value:0}},
+    uniforms:{
+      sun:{value:sun},time:{value:0},night:{value:0},
+      horizonTint:{value:new T.Color()},zenithTint:{value:new T.Color()},
+      glowTint:{value:new T.Color()},diskTint:{value:new T.Color()},
+      cloudTint:{value:new T.Color()},cloudLight:{value:new T.Color()},
+      haloFalloff:{value:14}
+    },
     vertexShader:`
       varying vec3 ray;
       void main(){
@@ -90,6 +96,8 @@ export function createSkyMaterial(sun){
       varying vec3 ray;
       uniform vec3 sun;
       uniform float time;
+      uniform float night,haloFalloff;
+      uniform vec3 horizonTint,zenithTint,glowTint,diskTint,cloudTint,cloudLight;
       ${noiseSource}
 
       ${lowCloudSource}
@@ -97,12 +105,20 @@ export function createSkyMaterial(sun){
       void main(){
         vec3 d=normalize(ray);
         float elevation=max(d.y,0.);
-        vec3 horizon=vec3(.57,.70,.81);
-        vec3 blue=vec3(.075,.248,.53);
-        vec3 color=mix(horizon,blue,pow(elevation,.57));
+        vec3 color=mix(horizonTint,zenithTint,pow(elevation,.57));
         float glow=max(dot(d,sun),0.);
-        color+=vec3(.24,.13,.055)*pow(glow,14.);
-        color+=vec3(.98,.79,.54)*smoothstep(.99984,.99995,glow);
+        color+=glowTint*pow(glow,haloFalloff);
+        color+=diskTint*smoothstep(.99984,.99995,glow);
+        if(night>.5&&d.y>.02){
+          vec2 grid=vec2(atan(d.z,d.x)*115.,asin(d.y)*100.);
+          vec2 cell=floor(grid);
+          float seed=fract(sin(dot(cell,vec2(127.1,311.7)))*43758.5453);
+          vec2 center=.25+.5*vec2(fract(seed*173.3),fract(seed*237.7));
+          float radius=length(fract(grid)-center);
+          float edge=max(.04,length(fwidth(grid))*.56);
+          float star=(1.-smoothstep(.045,.045+edge,radius))*step(.974,seed);
+          color+=star*vec3(.43,.57,.78)*smoothstep(.025,.28,d.y)*(1.-pow(glow,24.));
+        }
 
         if(d.y>.02){
           float driftTime=time/3.;
@@ -111,7 +127,7 @@ export function createSkyMaterial(sun){
           upper+=vec2(4.7,-3.4)+driftTime*vec2(-.009,-.004);
           float veil=valueNoise(vec2(upper.x*.46,upper.y*1.85))
             *(.60+.40*valueNoise(rotateNoise(upper)*2.9));
-          color=mix(color,vec3(.69,.76,.84),smoothstep(.48,.80,veil)*fade*.41);
+          color=mix(color,mix(vec3(.69,.76,.84),cloudLight,night),smoothstep(.48,.80,veil)*fade*.41);
 
           vec2 lower=lowCloudCoordinates(cameraPosition,d,time);
           float density=cloudDensity(lower,1.);
@@ -119,8 +135,8 @@ export function createSkyMaterial(sun){
           if(coverage>.001){
             float lit=clamp(.50+(density-cloudDensity(lower+sun.xz*.23,1.))*3.4,0.,1.);
             vec3 shade=mix(vec3(.36,.45,.57),vec3(.56,.64,.72),lit);
-            vec3 cloud=mix(shade,vec3(.94,.93,.88),lit*.76+.13);
-            cloud=mix(horizon,cloud,smoothstep(.035,.3,d.y));
+            vec3 cloud=mix(shade*cloudTint,cloudLight,lit*.76+.13);
+            cloud=mix(horizonTint,cloud,smoothstep(.035,.3,d.y));
             color=mix(color,cloud,coverage*.94);
           }
         }

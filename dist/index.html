@@ -5,12 +5,19 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="description" content="Walk across or fly over Nepal’s Karnali Bridge in Chisapani.">
 <title>Karnali Bridge Walk</title>
-<link rel="stylesheet" href="./style.css?v=devanagari-font">
+<link rel="stylesheet" href="./style.css?v=time-of-day">
 </head>
 <body>
 <div id="world" aria-label="Interactive three-dimensional view of Karnali Bridge"></div>
 <div class="shade"></div>
-<header><span class="brand"><i></i> KARNALI BRIDGE</span><span class="place">CHISAPANI, NEPAL</span></header>
+<header><span class="brand"><i></i> KARNALI BRIDGE</span><span class="place">CHISAPANI, NEPAL</span>
+  <select id="time-of-day" aria-label="Time of day">
+    <option value="sunrise">Morning (sunrise)</option>
+    <option value="afternoon" selected>Afternoon</option>
+    <option value="sunset">Evening (sunset)</option>
+    <option value="night">Night</option>
+  </select>
+</header>
 <main id="intro">
   <p class="eyebrow">A WALK ACROSS THE KARNALI RIVER</p>
   <h1>Karnali<br>Bridge</h1>
@@ -82,7 +89,7 @@
   if (location.protocol === 'file:') {
     showStartupError('Open the game through a local web server. See the README for the launch command.');
   } else {
-    import('./walk.js?v=bazar-model-detail').catch(error => {
+    import('./walk.js?v=time-of-day').catch(error => {
       console.error(error);
       const detail = error instanceof Error ? error.message : 'A required game file failed to load.';
       showStartupError(`The 3D scene could not load. ${detail}`);
