@@ -21,25 +21,47 @@ function piece(parent,color,x,y,z,w,h,d,geometry=cube){
   return mesh;
 }
 
-function makePerson(index,helmet=false){
+function makePerson(index,{woman=false,helmet=false}={}){
   const person=new T.Group();
-  const shirt=[0x9b4b3b,0x536b85,0xcbb279,0x5b745e,0x9c6780,0xb3b5a9][index%6];
-  const skin=[0xb17d58,0x875639,0xc08861,0x9c6243][index%4];
-  piece(person,shirt,0,1.17,0,.34,.48,.23);
-  piece(person,0x474949,0,.89,0,.30,.19,.22);
+  const tops=[0x9b4b3b,0x536b85,0xcbb279,0x5b745e,0x9c6780,0xb3b5a9];
+  const trousers=[0x414a51,0x48423c,0x344749,0x555059];
+  const scarves=[0xd0a665,0xb5bb93,0xaa6363,0x8fbbb6];
+  const skinTones=[0xb17d58,0x875639,0xc08861,0x9c6243];
+  const shirt=tops[(index+Math.floor(index/6))%tops.length];
+  const pants=trousers[Math.floor(index/3)%trousers.length];
+  const skin=skinTones[(index+Math.floor(index/4))%skinTones.length];
+  const style=Math.floor(index/2)%3;
+  const tunic=woman&&style!==2;
+  const hair=0x2e261f;
+  const shoulder=woman?.187:.204;
+  piece(person,shirt,0,tunic?1.105:1.17,0,woman?.31:.34,tunic?.61:.48,.23);
+  piece(person,tunic?shirt:pants,0,.89,0,.30,.19,.22);
+  if(tunic&&style===0){
+    const scarf=scarves[Math.floor(index/5)%scarves.length];
+    piece(person,scarf,-.105,1.165,.115,.092,.46,.028).rotation.z=-.12;
+    piece(person,scarf,-.099,1.365,0,.093,.062,.241);
+  }
   piece(person,skin,0,1.52,.02,.103,.133,.103,sphere);
-  piece(person,helmet?0x333c43:0x2e261f,0,1.59,-.006,.108,.086,.108,sphere);
+  piece(person,helmet?0x333c43:hair,0,1.59,-.006,.108,.086,.108,sphere);
+  if(woman&&!helmet){
+    piece(person,hair,0,1.51,-.045,.098,.112,.078,sphere);
+    if(style===0){
+      piece(person,hair,0,1.545,-.124,.064,.064,.061,sphere);
+    }else if(style===1){
+      piece(person,hair,.022,1.365,-.109,.035,.161,.032,sphere).rotation.z=.16;
+    }
+  }
   const limbs=[];
   for(const side of [-1,1]){
     const arm=new T.Group();
-    arm.position.set(side*.204,1.35,0);
+    arm.position.set(side*shoulder,1.35,0);
     person.add(arm);
     piece(arm,shirt,0,-.15,0,.095,.32,.095);
     piece(arm,skin,0,-.32,0,.042,.05,.043,sphere);
     const leg=new T.Group();
     leg.position.set(side*.087,.84,0);
     person.add(leg);
-    piece(leg,0x414a51,0,-.37,0,.133,.74,.15);
+    piece(leg,pants,0,-.37,0,.133,.74,.15);
     piece(leg,0x302d2a,0,-.78,.052,.142,.11,.24);
     limbs.push({arm,leg,side});
   }
@@ -56,7 +78,7 @@ function makeVehicle(type,color){
     piece(vehicle,trim,0,.76,.55,.05,.68,.055).rotation.x=.24;
     piece(vehicle,rubber,0,1.02,.51,.53,.048,.058);
     piece(vehicle,0xe3d8a8,0,.83,.64,.16,.14,.075);
-    const rider=makePerson(1,true);
+    const rider=makePerson(1,{helmet:true});
     rider.model.scale.setScalar(.72);
     rider.model.position.set(0,.17,-.15);
     for(const {arm,leg} of rider.limbs){
@@ -133,13 +155,13 @@ export function createBazarActivity({scene,roadPose,stalls,townContains}){
   for(const route of footRoutes){
     for(let n=0;n<route.count;n++){
       const index=walkers.length;
-      const person=makePerson(index);
+      const person=makePerson(index,{woman:(n+route.street+1)%2===0});
       group.add(person.model);
       walkers.push({...person,route,index,side:n%2?1:-1,offset:(n+.32)*(route.end-route.start)*2/route.count});
     }
   }
   const vendors=stalls.slice(0,14).map(({x,y,z,yaw},index)=>{
-    const person=makePerson(index+2);
+    const person=makePerson(index+2,{woman:index%2===0});
     person.model.position.set(x,y,z);
     person.model.rotation.y=yaw;
     group.add(person.model);
