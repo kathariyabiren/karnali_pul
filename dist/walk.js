@@ -57,7 +57,6 @@ const material = (color, extra) => new T.MeshStandardMaterial({color,...extra});
 const cube = new T.BoxGeometry();
 const concrete = material(0x9e9a86);
 const steel = material(0xb7c99e,{metalness:.19,roughness:.67});
-const pylonPaint = material(0x8fa899,{metalness:.21,roughness:.66});
 const rail = material(0xaaa7a0,{metalness:.3,roughness:.76});
 const stay = material(0xa6a6a0,{metalness:.25});
 const joint = material(0x504d45);
@@ -362,7 +361,7 @@ function taperedBox(stations,side){
   const faces=geometry.toNonIndexed();
   geometry.dispose();
   faces.computeVertexNormals();
-  const mesh=new T.Mesh(faces,pylonPaint);
+  const mesh=new T.Mesh(faces,steel);
   mesh.castShadow=mesh.receiveShadow=true;
   bridge.add(mesh);
 }
@@ -472,13 +471,13 @@ for(let x=155;x<=175;x+=5){
 }
 for(const [top,bottom,length] of [[91.5,87.0,3.55],[45.7,39.7,3.78]]){
   const height=(top+bottom)/2;
-  box(pylonPaint,0,deck+height,0,length,top-bottom,towerOffset(height)*2);
+  box(steel,0,deck+height,0,length,top-bottom,towerOffset(height)*2);
 }
 const upperTie=-.62, lowerTie=-3.29;
-box(pylonPaint,0,deck+upperTie,0,3.55,.46,towerOffset(upperTie)*2);
-box(pylonPaint,0,deck+lowerTie,0,3.55,.46,towerOffset(lowerTie)*2);
+box(steel,0,deck+upperTie,0,3.55,.46,towerOffset(upperTie)*2);
+box(steel,0,deck+lowerTie,0,3.55,.46,towerOffset(lowerTie)*2);
 for(const side of [-1,1]){
-  beam(pylonPaint,[0,deck+upperTie,side*towerOffset(upperTie)],[0,deck+lowerTie,0],.27);
+  beam(steel,[0,deck+upperTie,side*towerOffset(upperTie)],[0,deck+lowerTie,0],.27);
 }
 box(concrete,0,(deck-7)/2,0,8.4,deck-1,19.0);
 box(concrete,0,-2,0,13,4,22);
