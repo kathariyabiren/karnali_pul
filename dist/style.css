@@ -67,3 +67,6 @@ body.drawing-view canvas{cursor:default}
   font-style:normal;
   font-weight:700;
 }
+
+.boat-choice{display:flex;align-items:center;gap:8px;margin-top:8px;font-size:13px}
+#boat-choice{flex:1;min-width:0;font:inherit;color:inherit;background:#142827;border:1px solid #ffffff55;padding:4px 6px}

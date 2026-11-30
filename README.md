@@ -23,6 +23,8 @@ Choose **Start flying** on the opening screen or **Fly** while walking. **WASD**
 
 ## Take a boat ride
 
+Use the **Boat** selector during the ride to switch between the faster wooden motorboat and a blue Saturn RD365XL-inspired inflatable raft. The 12 ft × 5 ft 3 in proportions, 17 in tubes, two thwarts, black rub strake, and 140 mm air floor follow the [RD365XL specifications](https://www.boatstogo.com/12-river-inflatable-rafts-rd365xl.asp).
+
 Select **Boat ride** to start downstream facing the bridge and the mountains upstream. Hold **W** to go forward, **S** to reverse, and **A/D** to steer. Hold **Shift** to boost and drag to look around, including up at the bridge as you pass beneath it. Touch controls are available. **Back to bridge** returns to your last walking position.
 
 ## Bridge references

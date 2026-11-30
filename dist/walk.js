@@ -1,7 +1,8 @@
 import * as T from 'three';
 import {addCloudShadows,addTerrainDetail,cloudShadowSource,createSkyMaterial} from './landscape.js?v=aerial-and-steel';
 import {addVegetation} from './vegetation.js?v=simple-bazar-trees';
-import {createBoat} from './boat.js';
+import {createBoat,raftLength,raftWidth} from './boat.js?v=blue-rd365xl';
+import {createBoat as createMotorboat} from './motorboat.js';
 import {addPavementDetail,buildApproaches,setPavementUV} from './approaches.js?v=aerial-and-steel';
 import {buildChisapani} from './town.js';
 import {createIrrigationIntake} from './irrigation.js';
@@ -859,9 +860,17 @@ async function runWalkthrough(){
     river.visible=true;
   }
 
-  const boat=createBoat();
-  boat.visible=false;
-  scene.add(boat);
+  const boats={
+    raft:{model:createBoat(),forward:5,boost:7.2,bow:raftLength/2+.12,stern:raftLength/2+.12,
+      side:raftWidth/2+.12,eyeHeight:.96,eyeBack:.38},
+    motorboat:{model:createMotorboat(),forward:8.5,boost:13,bow:3.1,stern:2.8,
+      side:1.2,eyeHeight:1.24,eyeBack:0}
+  };
+  for(const {model} of Object.values(boats)){
+    model.visible=false;
+    scene.add(model);
+  }
+  let craft=boats.raft;
   const launch={x:-180,z:64,heading:0};
   const boatPosition=new T.Vector2();
   let boatHeading=launch.heading, boatSpeed=0, boatRoll=0;
@@ -874,12 +883,13 @@ async function runWalkthrough(){
   }
   function hullClearsBank(x,z,heading){
     const fx=-Math.sin(heading),fz=-Math.cos(heading);
-    return canNavigate(x,z)&&canNavigate(x+fx*3.1,z+fz*3.1)
-      &&canNavigate(x-fx*2.8,z-fz*2.8)
-      &&canNavigate(x+fz*1.2,z-fx*1.2)&&canNavigate(x-fz*1.2,z+fx*1.2);
+    const {bow,stern,side}=craft;
+    return canNavigate(x,z)&&canNavigate(x+fx*bow,z+fz*bow)
+      &&canNavigate(x-fx*stern,z-fz*stern)
+      &&canNavigate(x+fz*side,z-fx*side)&&canNavigate(x-fz*side,z+fx*side);
   }
   function sail(dt,throttle,steering,boost){
-    const desiredSpeed=throttle*(throttle<0?3.6:boost?13:8.5);
+    const desiredSpeed=throttle*(throttle<0?3.6:boost?craft.boost:craft.forward);
     boatSpeed=T.MathUtils.damp(boatSpeed,desiredSpeed,throttle===0?2.2:1.8,dt);
     const heading=boatHeading-steering*dt*(.56+Math.min(Math.abs(boatSpeed)*.10,.67));
     const x=boatPosition.x-Math.sin(heading)*boatSpeed*dt;
@@ -897,11 +907,14 @@ async function runWalkthrough(){
     const forwardSpeed=Math.max(0,boatSpeed);
     boatRoll=T.MathUtils.damp(boatRoll,steering*forwardSpeed*.007,3.5,dt);
     const trim=motion.matches?0:forwardSpeed*.0018+Math.sin(chop*.91)*.012;
+    const boat=craft.model;
     boat.position.set(boatPosition.x,waterLevel(boatPosition.y)+ripple,boatPosition.y);
     boat.rotation.set(trim,boatHeading,
       motion.matches?0:boatRoll+Math.sin(chop*.72)*.014,'YXZ');
     camera.position.copy(boat.position);
-    camera.position.y+=1.24;
+    camera.position.y+=craft.eyeHeight;
+    camera.position.x+=Math.sin(boatHeading)*craft.eyeBack;
+    camera.position.z+=Math.cos(boatHeading)*craft.eyeBack;
     camera.rotation.set(pitch,boatHeading+yaw,0);
     river.material.uniforms.wake.value.set(boatPosition.x,boatPosition.y,
       Math.sin(boatHeading),Math.cos(boatHeading));
@@ -996,7 +1009,7 @@ async function runWalkthrough(){
     }
     mode=next;
     const active=next!=='intro', flying=next==='fly', boating=next==='boat';
-    boat.visible=boating;
+    craft.model.visible=boating;
     if(!boating) river.material.uniforms.wakeStrength.value=0;
     $('#boat-panel').hidden=!boating;
     $('#board-boat').hidden=boating;
@@ -1039,6 +1052,18 @@ async function runWalkthrough(){
   jump(0);
   $('#start').addEventListener('click',()=>{jump(0);setMode('walk');});
   $('#start-flight').addEventListener('click',()=>{jump(0);setMode('fly');});
+  $('#boat-choice').addEventListener('change',event=>{
+    craft.model.visible=false;
+    craft=boats[event.target.value];
+    boatSpeed=boatRoll=0;
+    if(!hullClearsBank(boatPosition.x,boatPosition.y,boatHeading)){
+      boatPosition.set(launch.x,launch.z);
+      boatHeading=launch.heading;
+    }
+    craft.model.visible=true;
+    keys.clear();
+    canvas.focus({preventScroll:true});
+  });
   $('#start-boat').addEventListener('click',()=>{jump(0);setMode('boat');});
   $('#board-boat').addEventListener('click',()=>setMode('boat'));
   $('#overview').addEventListener('click',()=>setMode('intro'));
