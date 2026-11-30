@@ -102,7 +102,7 @@ function convexOutline(points){
   return chain(sorted).concat(chain(sorted.slice().reverse()));
 }
 
-export async function buildApproaches({data,scene,start,end,grade,sampleHeight,roadTexture,halfRoadWidth}){
+export async function buildApproaches({data,scene,start,end,grade,deckSurface,sampleHeight,roadTexture,halfRoadWidth}){
   const westPoints=[[start,0],[start-15,0],...data.west.slice(1)];
   const eastPoints=[[end,0],[end+16,0],...data.east.slice(1).map(([x,z],i)=>
     [x,z*T.MathUtils.smoothstep(i,0,4)])];
@@ -373,7 +373,10 @@ export async function buildApproaches({data,scene,start,end,grade,sampleHeight,r
   }
 
   function roadPose(station,lateral,street=-1){
-    const path=street===-1?west:sideStreets[street];
+    return pathPose(street===-1?west:sideStreets[street],station,lateral);
+  }
+
+  function pathPose(path,station,lateral){
     if(!path||station<0||station>=path.at(-1).distance) return null;
     let lo=0,hi=path.length-1;
     while(hi-lo>1){
@@ -389,6 +392,22 @@ export async function buildApproaches({data,scene,start,end,grade,sampleHeight,r
     const y=junctionHeight(x,z)??T.MathUtils.lerp(a.y,b.y,t)-.015*Math.min(Math.abs(lateral),a.width);
     return {x,y,z,yaw:Math.atan2(nz,-nx)};
   }
+
+  const bridgeLength=end-start;
+  const trafficRoute={
+    start:-Math.min(390,west.at(-1).distance-.01),
+    end:bridgeLength+Math.min(390,east.at(-1).distance-.01),
+    pose(station,lateral){
+      // Stations increase eastbound and positive lateral is to the right.
+      if(station<0){
+        const pose=pathPose(west,-station,-lateral);
+        return pose&&{...pose,yaw:pose.yaw+Math.PI};
+      }
+      if(station>bridgeLength) return pathPose(east,station-bridgeLength,lateral);
+      const x=start+station;
+      return {x,y:deckSurface(x,lateral),z:lateral,yaw:Math.PI/2};
+    }
+  };
 
   function spot(path,metres){
     const index=path.findIndex(p=>p.distance>=metres);
@@ -445,5 +464,5 @@ export async function buildApproaches({data,scene,start,end,grade,sampleHeight,r
       }
     });
   }
-  return {nearest,roadPose,addRoadsideGround,junctionGrade,junctionHeight,clearJunctionTerrain,townStop:spot(west,89),eastStop:spot(east,228)};
+  return {nearest,roadPose,trafficRoute,addRoadsideGround,junctionGrade,junctionHeight,clearJunctionTerrain,townStop:spot(west,89),eastStop:spot(east,228)};
 }

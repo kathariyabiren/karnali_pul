@@ -3,8 +3,8 @@ import {addCloudShadows,addTerrainDetail,cloudShadowSource,createSkyMaterial} fr
 import {addVegetation} from './vegetation.js?v=simple-bazar-trees';
 import {createBoat,raftLength,raftWidth} from './boat.js?v=blue-rd365xl';
 import {createBoat as createMotorboat} from './motorboat.js';
-import {addPavementDetail,buildApproaches,setPavementUV} from './approaches.js?v=bazar-footpaths';
-import {createBazarActivity} from './bazar-activity.js?v=bazar-character-variety';
+import {addPavementDetail,buildApproaches,setPavementUV} from './approaches.js?v=bridge-traffic';
+import {createBazarActivity} from './bazar-activity.js?v=bazar-two-wheelers';
 import {buildChisapani} from './town.js?v=storefront-signs';
 import {createIrrigationIntake} from './irrigation.js';
 
@@ -618,7 +618,7 @@ async function runWalkthrough(){
     return {y,rise,index:pixelIndex(u,v)};
   }
   const meshHeight=(x,z)=>sampleTerrainMesh(x,z)?.y??baseGround(x,z);
-  const highways=await buildApproaches({data:mapData,scene,start:xStart,end:xEnd,grade,
+  const highways=await buildApproaches({data:mapData,scene,start:xStart,end:xEnd,grade,deckSurface,
     halfRoadWidth:trafficRail,sampleHeight:meshHeight,roadTexture:roadway.map});
   for(let i=0;i<vertices.count;i++){
     const road=highways.nearest(vertices.getX(i),vertices.getZ(i));
@@ -656,7 +656,7 @@ async function runWalkthrough(){
   const townContains=await buildChisapani({scene,footprints:mapData.buildings,
     heightAt:meshHeight,
     roadNear:highways.nearest,random,onFruitStall:stall=>stalls.push(stall)});
-  const activity=createBazarActivity({scene,roadPose:highways.roadPose,townContains,
+  const activity=createBazarActivity({scene,roadPose:highways.roadPose,trafficRoute:highways.trafficRoute,townContains,
     stalls:stalls.sort((a,b)=>Math.hypot(a.x+455,a.z)-Math.hypot(b.x+455,b.z))});
   function sampleVegetationGround(x,z){
     if(irrigation.contains(x,z)||(Math.abs(z)<15&&x>xStart-55&&x<xEnd+55)) return null;
@@ -1185,7 +1185,6 @@ async function runWalkthrough(){
     const skyTime=(now-skyStart)/1000;
     sky.material.uniforms.time.value=skyTime;
     river.material.uniforms.time.value=elapsed;
-    activity.update(elapsed);
     if(mode==='boat'){
       const throttle=held('KeyW','ArrowUp')-held('KeyS','ArrowDown');
       const steering=held('KeyD','ArrowRight')-held('KeyA','ArrowLeft');
@@ -1251,6 +1250,7 @@ async function runWalkthrough(){
     }
     sun.target.position.copy(shadowCenter);
     sun.position.copy(shadowCenter).addScaledVector(sunDirection,260);
+    activity.update(elapsed,camera);
     updateVegetation(camera.position);
     renderReflection();
     sky.position.copy(camera.position);

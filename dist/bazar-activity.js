@@ -4,6 +4,10 @@ const cube=new T.BoxGeometry();
 const sphere=new T.SphereGeometry(1,10,7);
 const tire=new T.CylinderGeometry(.5,.5,1,12);
 tire.rotateZ(Math.PI/2);
+const bicycleTire=new T.TorusGeometry(.325,.019,6,20);
+bicycleTire.rotateY(Math.PI/2);
+const bicycleRim=new T.TorusGeometry(.308,.008,5,20);
+bicycleRim.rotateY(Math.PI/2);
 const materials=new Map();
 
 function piece(parent,color,x,y,z,w,h,d,geometry=cube){
@@ -68,8 +72,46 @@ function makePerson(index,{woman=false,helmet=false}={}){
   return {model:person,limbs};
 }
 
+function makeBicycle(color,index){
+  const model=new T.Group();
+  model.name='Bicycle';
+  const wheels=[];
+  for(const z of [-.53,.53]){
+    const wheel=new T.Group();
+    wheel.position.set(0,.344,z);
+    for(const [geometry,tint] of [[bicycleTire,0x302e2b],[bicycleRim,0xbebbb2]]){
+      piece(wheel,tint,0,0,0,1,1,1,geometry);
+    }
+    for(let angle=0;angle<Math.PI;angle+=Math.PI/3){
+      piece(wheel,0xa7a69d,0,0,0,.009,.60,.008).rotation.x=angle;
+    }
+    model.add(wheel);
+    wheels.push(wheel);
+  }
+  function tube(ay,az,by,bz,tint=color){
+    const dy=by-ay,dz=bz-az;
+    piece(model,tint,0,(ay+by)/2,(az+bz)/2,.038,Math.hypot(dy,dz),.038)
+      .rotation.x=Math.atan2(dz,dy);
+  }
+  tube(.34,-.53,.44,-.10);
+  tube(.34,-.53,.86,-.22);
+  tube(.44,-.10,.86,-.22);
+  tube(.44,-.10,.80,.40);
+  tube(.86,-.22,.80,.40);
+  tube(.344,.53,.97,.36,0x858886);
+  piece(model,0x2e2c29,0,.87,-.22,.15,.052,.26);
+  piece(model,0x383a39,0,.99,.38,.46,.025,.029);
+  const rider=makePerson(index,{woman:index%2===0,helmet:true});
+  rider.model.scale.setScalar(.72);
+  rider.model.position.set(0,.23,-.20);
+  for(const {arm} of rider.limbs) arm.rotation.x=-1.20;
+  model.add(rider.model);
+  return {model,wheels,limbs:rider.limbs};
+}
+
 function makeVehicle(type,color){
   const vehicle=new T.Group();
+  vehicle.name=type;
   const glass=0x45565f, rubber=0x33332e, trim=0xbfc0ad;
   if(type==='motorcycle'){
     for(const z of [-.64,.65]) piece(vehicle,rubber,0,.29,z,.12,.58,.58,tire);
@@ -127,85 +169,159 @@ function makeVehicle(type,color){
   return vehicle;
 }
 
-export function createBazarActivity({scene,roadPose,stalls,townContains}){
+export function createBazarActivity({scene,roadPose,trafficRoute,stalls,townContains}){
   const group=new T.Group();
   group.name='Chisapani Bazar activity';
   scene.add(group);
   const vehicles=[
-    ['bus',0x38756a,1,12],['motorcycle',0x9b3730,1,88],['car',0xb8b8ad,1,173],
-    ['truck',0x7e884e,-1,36],['car',0x4a6c8a,-1,116],['motorcycle',0x4c6686,-1,213]
+    ['bus',0x38756a,1,.12],['motorcycle',0x9b3730,1,.45],['car',0xb8b8ad,1,.78],
+    ['truck',0x7e884e,-1,.18],['car',0x4a6c8a,-1,.53],['motorcycle',0x4c6686,-1,.86]
   ].map(([type,color,direction,offset])=>{
     const model=makeVehicle(type,color);
     group.add(model);
     return {model,direction,offset};
   });
-  // Stations are measured along the sampled OSM ways. The shorter loops
-  // put pedestrians in residential lanes and tracks away from NH01.
+  // Motorcycles use the wider streets. Bicycles can also use the narrower tracks.
+  const streetTraffic=[
+    {street:0,start:18,end:460,motorcycle:true,offset:.09,color:0x8b3934},
+    {street:0,start:18,end:460,motorcycle:true,offset:.62,color:0x465b78},
+    {street:7,start:18,end:327,motorcycle:true,offset:.41,color:0x3c695f},
+    {street:0,start:24,end:391,offset:.29,color:0x3f6685},
+    {street:1,start:16,end:318,offset:.80,color:0xb56843},
+    {street:5,start:12,end:240,offset:.56,color:0x55795a},
+    {street:7,start:20,end:323,offset:.11,color:0x965052},
+    {street:8,start:12,end:251,offset:.71,color:0x699296},
+    {street:10,start:12,end:129,offset:.38,color:0x9c753e}
+  ].map((route,index)=>{
+    const cycle=route.motorcycle?{model:makeVehicle('motorcycle',route.color)}:
+      makeBicycle(route.color,index);
+    group.add(cycle.model);
+    return {...route,...cycle};
+  });
+  // Stations follow the mapped highway, residential lanes, and hillside tracks.
   const footRoutes=[
-    {street:-1,start:76,end:250,lateral:4.15,count:8},
-    {street:0,start:13,end:175,lateral:1.55,count:5},
-    {street:1,start:22,end:213,lateral:.85,count:4},
-    {street:3,start:10,end:105,lateral:.82,count:2},
-    {street:4,start:12,end:103,lateral:.83,count:2},
-    {street:6,start:9,end:104,lateral:.82,count:3},
-    {street:7,start:76,end:300,lateral:1.42,count:6},
-    {street:8,start:12,end:226,lateral:.86,count:4}
+    {street:-1,start:46,end:420,lateral:4.15,count:14},
+    {street:0,start:13,end:635,lateral:1.55,count:18},
+    {street:1,start:18,end:344,lateral:.85,count:11},
+    {street:2,start:8,end:96,lateral:.80,count:4},
+    {street:3,start:10,end:105,lateral:.82,count:5},
+    {street:4,start:12,end:103,lateral:.83,count:5},
+    {street:5,start:10,end:248,lateral:.81,count:7},
+    {street:6,start:9,end:104,lateral:.82,count:5},
+    {street:7,start:19,end:330,lateral:1.42,count:12},
+    {street:8,start:12,end:263,lateral:.86,count:9},
+    {street:9,start:9,end:181,lateral:.56,count:6},
+    {street:10,start:10,end:131,lateral:.83,count:5}
   ];
   const walkers=[];
   for(const route of footRoutes){
     for(let n=0;n<route.count;n++){
       const index=walkers.length;
-      const person=makePerson(index,{woman:(n+route.street+1)%2===0});
-      group.add(person.model);
-      walkers.push({...person,route,index,side:n%2?1:-1,offset:(n+.32)*(route.end-route.start)*2/route.count});
+      walkers.push({route,index,woman:(n+route.street+1)%2===0,side:n%2?1:-1,
+        offset:(n+.32)*(route.end-route.start)*2/route.count,pose:null,direction:1,person:null});
     }
   }
-  const vendors=stalls.slice(0,14).map(({x,y,z,yaw},index)=>{
-    const person=makePerson(index+2,{woman:index%2===0});
-    person.model.position.set(x,y,z);
-    person.model.rotation.y=yaw;
-    group.add(person.model);
-    return person;
-  });
+  const vendors=stalls.slice(0,14).map((pose,index)=>({pose,index:index+2,woman:index%2===0,person:null}));
+  const frustum=new T.Frustum();
+  const viewProjection=new T.Matrix4();
+  // Include a buffer beyond the viewport so actors can enter without spawning at its edge.
+  const activationArea=new T.Sphere(new T.Vector3(),24);
+  let nextWalkSample=-Infinity;
+
+  function inView(pose,camera){
+    if(!pose) return false;
+    activationArea.center.set(pose.x,pose.y+.85,pose.z);
+    return camera.position.distanceToSquared(activationArea.center)<360**2 &&
+      frustum.intersectsSphere(activationArea);
+  }
+
+  function showPerson(actor,visible){
+    if(!visible){
+      if(actor.person?.model.parent===group) group.remove(actor.person.model);
+      return null;
+    }
+    actor.person??=makePerson(actor.index,{woman:actor.woman});
+    if(actor.person.model.parent!==group) group.add(actor.person.model);
+    return actor.person;
+  }
 
   const wrap=T.MathUtils.euclideanModulo;
-  function place(model,station,lateral,direction,street=-1,pedestrian=false){
-    let pose=roadPose(station,lateral,street);
-    if(pedestrian&&pose&&townContains(pose.x,pose.z)){
-      pose=roadPose(station,0,street);
-      if(pose&&townContains(pose.x,pose.z)) return false;
+  function sampleWalker(walker,seconds){
+    const {route,side,index,offset}=walker;
+    const length=route.end-route.start;
+    const phase=wrap(seconds*(.92+(index%3)*.14)+offset,length*2);
+    walker.direction=phase<length?1:-1;
+    const station=route.start+(walker.direction>0?phase:length*2-phase);
+    let pose=roadPose(station,side*route.lateral,route.street);
+    if(pose&&townContains(pose.x,pose.z)){
+      pose=roadPose(station,0,route.street);
+      if(pose&&townContains(pose.x,pose.z)) pose=null;
     }
+    walker.pose=pose;
+  }
+
+  function applyPose(model,pose,direction){
     if(!pose) return false;
     model.position.set(pose.x,pose.y,pose.z);
     model.rotation.y=pose.yaw+(direction<0?Math.PI:0);
     return true;
   }
+  const routeLength=trafficRoute.end-trafficRoute.start;
   return {
-    setVisible(visible){group.visible=visible;},
-    update(seconds){
+    setVisible(visible){
+      group.visible=visible;
+      if(visible) nextWalkSample=-Infinity;
+    },
+    update(seconds,camera){
       if(!group.visible) return;
       for(const {model,direction,offset} of vehicles){
-        const phase=wrap(seconds*7.6+offset,390);
-        const station=direction>0?38+phase:428-phase;
-        model.visible=place(model,station,direction*1.78,direction);
+        const phase=wrap(seconds*7.6+offset*routeLength,routeLength);
+        const station=direction>0?trafficRoute.start+phase:trafficRoute.end-phase;
+        model.visible=applyPose(model,trafficRoute.pose(station,-direction*1.78),direction);
       }
-      for(const {model,limbs,route,side,index,offset} of walkers){
-        const length=route.end-route.start;
-        const phase=wrap(seconds*(.92+(index%3)*.14)+offset,length*2);
+      camera.updateMatrixWorld();
+      viewProjection.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse);
+      frustum.setFromProjectionMatrix(viewProjection);
+      for(const {model,wheels,limbs,street,start,end,motorcycle,offset} of streetTraffic){
+        const length=end-start;
+        const travel=seconds*(motorcycle?5.1:3.2);
+        const phase=wrap(travel+offset*length*2,length*2);
         const direction=phase<length?1:-1;
-        const station=route.start+(direction>0?phase:length*2-phase);
-        model.visible=place(model,station,side*route.lateral,direction,route.street,true);
-        const swing=Math.sin(seconds*7.4+index*1.3);
-        for(const limb of limbs){
+        const station=start+(direction>0?phase:length*2-phase);
+        const pose=roadPose(station,-direction*(motorcycle?.79:.43),street);
+        model.visible=inView(pose,camera)&&!townContains(pose.x,pose.z)&&applyPose(model,pose,direction);
+        if(!model.visible||!wheels) continue;
+        for(const wheel of wheels) wheel.rotation.x=travel/.344;
+        for(const {leg,side} of limbs) leg.rotation.x=-.81+side*.24*Math.sin(travel*1.45);
+      }
+      const sampleOffscreen=seconds>=nextWalkSample;
+      if(sampleOffscreen) nextWalkSample=seconds+.25;
+      for(const walker of walkers){
+        const wasActive=walker.person?.model.parent===group;
+        const sampled=sampleOffscreen||wasActive;
+        if(sampled) sampleWalker(walker,seconds);
+        let visible=inView(walker.pose,camera);
+        if(visible&&!sampled){
+          sampleWalker(walker,seconds);
+          visible=inView(walker.pose,camera);
+        }
+        const person=showPerson(walker,visible);
+        if(!person) continue;
+        applyPose(person.model,walker.pose,walker.direction);
+        const swing=Math.sin(seconds*7.4+walker.index*1.3);
+        for(const limb of person.limbs){
           limb.leg.rotation.x=limb.side*swing*.35;
           limb.arm.rotation.x=-limb.side*swing*.28;
         }
       }
-      vendors.forEach(({limbs},index)=>{
-        const gesture=Math.sin(seconds*1.9+index*1.7)*.11;
-        limbs[0].arm.rotation.x=-.42+gesture;
-        limbs[1].arm.rotation.x=-.18-gesture;
-      });
+      for(const vendor of vendors){
+        const person=showPerson(vendor,inView(vendor.pose,camera));
+        if(!person) continue;
+        applyPose(person.model,vendor.pose,1);
+        const gesture=Math.sin(seconds*1.9+(vendor.index-2)*1.7)*.11;
+        person.limbs[0].arm.rotation.x=-.42+gesture;
+        person.limbs[1].arm.rotation.x=-.18-gesture;
+      }
     }
   };
 }
