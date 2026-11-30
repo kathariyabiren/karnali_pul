@@ -7,10 +7,10 @@ A first-person Three.js walkthrough of Karnali Bridge in Chisapani, Nepal. The s
 From this folder, run:
 
 ```sh
-python3 -m http.server 4173 --bind 127.0.0.1 --directory dist
+python3 serve.py
 ```
 
-Open http://127.0.0.1:4173/ in a WebGL-capable browser and choose **Start walking**. Three.js ships with the game, so the preview can run offline.
+Open http://localhost:4173/ in a WebGL-capable browser and choose **Start walking**. The local server tells the browser to fetch fresh files on each load, so a normal refresh picks up edits. Three.js ships with the game, so the preview can run offline.
 
 - **WASD** moves and strafes. **Shift** runs.
 - **Drag** to look around. The up and down arrow keys walk and the left and right arrow keys turn.
@@ -56,7 +56,7 @@ The deck truss and tower share the same photo-matched pale green steel finish. T
 
 ### Side-by-side verification
 
-Open **Compare with the drawings** from the game’s opening screen, or visit http://127.0.0.1:4173/compare.html while the local server is running. The viewer uses orthographic cuts of the same model used in the game.
+Open **Compare with the drawings** from the game’s opening screen, or visit http://localhost:4173/compare.html while the local server is running. The viewer uses orthographic cuts of the same model used in the game.
 
 The comparison led to a shallower tower-leg batter above the upper portal beam, a revised cable housing transition, two missing deck stringers, and gusset plates at the ends of the transverse braces. Part 3 pages 16 and 20 and part 2 page 1 also show a second, 3.6 m truss tier under the east anchor bays. The game now models its diagonal transition from PP94 to PP95 and the lower tier through PP99. The scan-derived tower profile and small joints are still approximate.
 
