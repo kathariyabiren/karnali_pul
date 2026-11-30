@@ -1,5 +1,5 @@
 import * as T from 'three';
-import {addCloudShadows} from './landscape.js?v=cloud-shadows';
+import {addCloudShadows} from './landscape.js?v=aerial-and-steel';
 
 const cellSize=120;
 const detailDistance=200;
@@ -15,10 +15,21 @@ function makeTemplate(kind,detailed){
   const palette=[
     [0x23361e,0x4a6030,0x686a43],
     [0x253a23,0x506844,0x615343],
-    [0x334526,0x617447,0x67553f]
+    [0x334526,0x617447,0x67553f],
+    [0x33452b,0x647847,0x695541]
   ];
   const [shade,sunlit,bark]=palette[kind].map(hex=>new T.Color(hex));
-  const crown=new T.IcosahedronGeometry(1,detailed?1:0);
+  const riverTree=kind===3;
+  const crown=riverTree?new T.SphereGeometry(1,detailed?16:10,detailed?10:7)
+    :new T.IcosahedronGeometry(1,detailed?1:0);
+  if(riverTree){
+    const positions=crown.attributes.position;
+    for(let i=0;i<positions.count;i++){
+      const x=positions.getX(i),y=positions.getY(i),z=positions.getZ(i);
+      const scale=1+.11*Math.sin(5*x+3*y)*Math.cos(4*z-2*y)+.045*Math.sin(10*z+4*x);
+      positions.setXYZ(i,x*scale,y*scale,z*scale);
+    }
+  }
   const branch=new T.CylinderGeometry(.55,1,1,detailed?6:4,1);
   const leaf=new T.BufferGeometry();
   leaf.setAttribute('position',new T.Float32BufferAttribute([
@@ -59,50 +70,60 @@ function makeTemplate(kind,detailed){
   }
 
   // Templates have a one-metre reference height and are scaled per plant.
-  const shrubby=kind===2;
-  const tall=kind===1;
-  const stemHeight=shrubby?.56:.76;
-  const fork=new T.Vector3(.018,stemHeight*.58,-.017);
-  const tip=new T.Vector3(.044,stemHeight,.012);
-  if(detailed){
-    addBranch(new T.Vector3(0,-.12,0),fork,shrubby?.024:.035);
-    addBranch(fork,tip,shrubby?.016:.024);
-  }
-  const lobes=shrubby?6:9;
-  const spread=shrubby?.48:tall?.25:.39;
-  const canopyBase=shrubby?.34:tall?.64:.60;
-  const lobesAt=[];
-  for(let lobe=0;lobe<lobes;lobe++){
-    const angle=lobe*2.39996+random()*.55;
-    const reach=lobe===0?0:spread*(.32+random()*.45);
-    const center=new T.Vector3(
-      Math.cos(angle)*reach,
-      canopyBase+(lobe===0?.19:random()*.19),
-      Math.sin(angle)*reach
-    );
-    const width=(.14+random()*.10)*(tall?.84:1);
-    const height=width*(tall?1.25:shrubby?.75:.92);
-    orientation.setFromAxisAngle(up,angle);
-    append(crown,center,new T.Vector3(width,height,width*(.80+random()*.23)),orientation,sunlit,true);
-    lobesAt.push({center,width,height});
-    if(detailed&&lobe>0&&lobe%2===0){
-      const joint=fork.clone().lerp(center,.63);
-      joint.y-=.06;
-      addBranch(fork,joint,shrubby?.013:.019);
-      addBranch(joint,center,.010);
+  if(riverTree){
+    // A single continuous crown keeps the silhouette readable from the bridge.
+    const fork=new T.Vector3(.02,.34,-.014);
+    addBranch(new T.Vector3(0,-.10,0),fork,.042);
+    addBranch(fork,new T.Vector3(.06,.67,.02),.029);
+    if(detailed) addBranch(fork,new T.Vector3(-.14,.57,.02),.02);
+    append(crown,new T.Vector3(.026,.65,-.015),
+      new T.Vector3(.38,.34,.33),orientation,sunlit,true);
+  }else{
+    const shrubby=kind===2;
+    const tall=kind===1;
+    const stemHeight=shrubby?.56:.76;
+    const fork=new T.Vector3(.018,stemHeight*.58,-.017);
+    const tip=new T.Vector3(.044,stemHeight,.012);
+    if(detailed){
+      addBranch(new T.Vector3(0,-.12,0),fork,shrubby?.024:.035);
+      addBranch(fork,tip,shrubby?.016:.024);
     }
-  }
+    const lobes=shrubby?6:9;
+    const spread=shrubby?.48:tall?.25:.39;
+    const canopyBase=shrubby?.34:tall?.64:.60;
+    const lobesAt=[];
+    for(let lobe=0;lobe<lobes;lobe++){
+      const angle=lobe*2.39996+random()*.55;
+      const reach=lobe===0?0:spread*(.32+random()*.45);
+      const center=new T.Vector3(
+        Math.cos(angle)*reach,
+        canopyBase+(lobe===0?.19:random()*.19),
+        Math.sin(angle)*reach
+      );
+      const width=(.14+random()*.10)*(tall?.84:1);
+      const height=width*(tall?1.25:shrubby?.75:.92);
+      orientation.setFromAxisAngle(up,angle);
+      append(crown,center,new T.Vector3(width,height,width*(.80+random()*.23)),orientation,sunlit,true);
+      lobesAt.push({center,width,height});
+      if(detailed&&lobe>0&&lobe%2===0){
+        const joint=fork.clone().lerp(center,.63);
+        joint.y-=.06;
+        addBranch(fork,joint,shrubby?.013:.019);
+        addBranch(joint,center,.010);
+      }
+    }
 
-  if(detailed){
-    for(const {center,width,height} of lobesAt){
-      for(let spray=0;spray<10;spray++){
-        const angle=random()*Math.PI*2, y=random()*1.65-.55;
-        const radius=Math.sqrt(1-y*y*.75);
-        const point=new T.Vector3(center.x+Math.cos(angle)*width*radius,
-          center.y+y*height,center.z+Math.sin(angle)*width*radius);
-        orientation.setFromEuler(new T.Euler((random()-.5)*1.4,angle,(random()-.5)*1.3));
-        const size=.032+random()*.040;
-        append(leaf,point,new T.Vector3(size,1,size*.64),orientation,sunlit,true);
+    if(detailed){
+      for(const {center,width,height} of lobesAt){
+        for(let spray=0;spray<10;spray++){
+          const angle=random()*Math.PI*2, y=random()*1.65-.55;
+          const radius=Math.sqrt(1-y*y*.75);
+          const point=new T.Vector3(center.x+Math.cos(angle)*width*radius,
+            center.y+y*height,center.z+Math.sin(angle)*width*radius);
+          orientation.setFromEuler(new T.Euler((random()-.5)*1.4,angle,(random()-.5)*1.3));
+          const size=.032+random()*.040;
+          append(leaf,point,new T.Vector3(size,1,size*.64),orientation,sunlit,true);
+        }
       }
     }
   }
@@ -117,12 +138,24 @@ function makeTemplate(kind,detailed){
   return tree;
 }
 
-export function addVegetation({scene,sampleGround,random,skyUniforms}){
+export function addVegetation({scene,sampleGround,random,skyUniforms,plantings}){
   const surface=new T.MeshStandardMaterial({vertexColors:true,roughness:.93,side:T.DoubleSide});
   addCloudShadows(surface,skyUniforms);
   // The near and far variants share crown colours and placement.
-  const templates=Array.from({length:3},(_,kind)=>[makeTemplate(kind,false),makeTemplate(kind,true)]);
+  const templates=Array.from({length:4},(_,kind)=>[makeTemplate(kind,false),makeTemplate(kind,true)]);
   const tiles=new Map();
+  function addPlant(kind,plant){
+    const {x,y,z,height}=plant;
+    const tileX=Math.floor(x/cellSize), tileZ=Math.floor(z/cellSize);
+    const key=tileX+','+tileZ;
+    if(!tiles.has(key)){
+      tiles.set(key,{x:(tileX+.5)*cellSize,z:(tileZ+.5)*cellSize,plants:templates.map(()=>[]),meshes:[],heightSum:0,count:0,near:false});
+    }
+    const tile=tiles.get(key);
+    tile.heightSum+=y+height*.5;
+    tile.count++;
+    tile.plants[kind].push(plant);
+  }
   for(let i=0;i<66000;i++){
     const x=(random()-.5)*3100, z=(random()-.5)*3350;
     const ground=sampleGround(x,z);
@@ -130,19 +163,14 @@ export function addVegetation({scene,sampleGround,random,skyUniforms}){
     const grove=.60+.23*Math.sin(x*.041+Math.sin(z*.028)*1.8)
       +.16*Math.cos(z*.062-x*.024);
     if(random()>grove+ground.cover*.36) continue;
-    const tileX=Math.floor(x/cellSize), tileZ=Math.floor(z/cellSize);
-    const key=tileX+','+tileZ;
-    if(!tiles.has(key)){
-      tiles.set(key,{x:(tileX+.5)*cellSize,z:(tileZ+.5)*cellSize,plants:[[],[],[]],meshes:[],heightSum:0,count:0,near:false});
-    }
     const kind=ground.shrub||random()<.24?2:random()<.47?1:0;
     const height=kind===2?1.15+random()*2.3:4.0+random()*6.5;
-    const tile=tiles.get(key);
-    tile.heightSum+=ground.y+height*.5;
-    tile.count++;
-    tile.plants[kind].push({x,y:ground.y,z,height,
-      angle:random()*Math.PI*2,width:.72+random()*.55,brightness:.76+random()*.33});
+    const plant={x,y:ground.y,z,height,
+      angle:random()*Math.PI*2,width:.72+random()*.55,brightness:.76+random()*.33};
+    if(plantings.some(tree=>(tree.x-x)**2+(tree.z-z)**2<16)) continue;
+    addPlant(kind,plant);
   }
+  for(const {kind,...plant} of plantings) addPlant(kind,plant);
 
   const dummy=new T.Object3D();
   const tint=new T.Color();

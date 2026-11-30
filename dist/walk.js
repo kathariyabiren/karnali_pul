@@ -1,6 +1,6 @@
 import * as T from 'three';
 import {addCloudShadows,addTerrainDetail,cloudShadowSource,createSkyMaterial} from './landscape.js?v=aerial-and-steel';
-import {addVegetation} from './vegetation.js?v=cloud-shadows';
+import {addVegetation} from './vegetation.js?v=simple-bazar-trees';
 import {createBoat} from './boat.js';
 import {addPavementDetail,buildApproaches,setPavementUV} from './approaches.js?v=aerial-and-steel';
 import {buildChisapani} from './town.js';
@@ -57,7 +57,7 @@ const material = (color, extra) => new T.MeshStandardMaterial({color,...extra});
 const cube = new T.BoxGeometry();
 const concrete = material(0x9e9a86);
 const steel = material(0xb7c99e,{metalness:.19,roughness:.67});
-const rail = material(0xaaa9a6,{metalness:.43,roughness:.46});
+const rail = material(0xb4b1aa,{metalness:.43,roughness:.46});
 const stay = material(0xa6a6a0,{metalness:.25});
 const joint = material(0x504d45);
 const towerSeam = material(0x6b8477);
@@ -658,7 +658,28 @@ async function runWalkthrough(){
     if(y<waterLevel(z)+5||rise>56) return null;
     return {y,cover:T.MathUtils.clamp((green-red-3)/15,0,1),shrub:rise>28||green-red<7||y<waterLevel(z)+13};
   }
-  const updateVegetation=addVegetation({scene,sampleGround:sampleVegetationGround,random,
+  // Small groups on the Kailali bank, on either side of the abutment
+  // and beyond the irrigation intake. Heights are in metres.
+  const bazarTreeLocations=[
+    [-339,-13,9.6],[-343,14,7.2],[-352,22,10.6],
+    [-323,31,7.4],[-320,53,8.8],[-326,-29,8.4],
+    [-328,-48,9.8],[-321,-69,7.5],[-328,-92,8.9],
+    [-377,234,8.8],[-360,255,10.1],[-371,279,7.8],
+    [-365,-38,7.6],[-357,-65,9.1],[-346,-82,7.3],[-379,4,8.4],
+    [-407,31,6.8],[-384,70,8.5],[-404,110,7.8],[-421,181,8.6],
+    [-451,-22,7.7],[-479,-55,7.4],[-493,-19,6.7],[-509,22,7.7],
+    [-521,51,8.9],[-455,55,8.6],[-460,100,7.5],[-520,116,9.7],
+    [-481,170,8.7],[-530,165,9.2],[-488,-86,7.1],[-409,-49,6.6]
+  ];
+  const plantings=bazarTreeLocations.flatMap(([x,z,height],index)=>{
+    const ground=sampleTerrainMesh(x,z);
+    const road=highways.nearest(x,z);
+    if(!ground||ground.y<waterLevel(z)+2||maskPixels[ground.index]>=128||
+      irrigation.contains(x,z)||townContains(x,z)||(road&&road.distance<road.width+5)) return [];
+    return [{x,y:ground.y,z,height,kind:3,angle:index*2.4,
+      width:.83+(index%4)*.15,brightness:.86+(index%4)*.05}];
+  });
+  const updateVegetation=addVegetation({scene,sampleGround:sampleVegetationGround,random,plantings,
     skyUniforms:sky.material.uniforms});
 
   const reflectionTarget=new T.WebGLRenderTarget(1,1,{
