@@ -1,11 +1,12 @@
 import * as T from 'three';
+import {addStorefrontSigns,matchBazarBuildings} from './storefront-signs.js';
 
 const wallColors=[0xbca483,0xded8c5,0xa17457,0xb8c8c8,0xd2b789,0x85aaa1,0xc29284];
 const roofs=[0x8e989d,0x658688,0x926551,0x677076,0xaaa9a0,0x638899];
 const glass=0x343735;
 
-export function buildChisapani({scene,footprints,heightAt,roadNear,random,onFruitStall}){
-  const positions=[],colors=[],surfaces=[];
+export async function buildChisapani({scene,footprints,heightAt,roadNear,random,onFruitStall}){
+  const positions=[],colors=[],surfaces=[],storefronts=[];
   const color=new T.Color();
   function triangle(a,b,c,hex,ribAxis=null){
     positions.push(...a,...b,...c);
@@ -22,7 +23,10 @@ export function buildChisapani({scene,footprints,heightAt,roadNear,random,onFrui
   const grid=new Map();
   const cell=24;
   const coordinate=(x,z)=>Math.floor(x/cell)+','+Math.floor(z/cell);
+  const mappedBuildings=matchBazarBuildings(footprints);
   for(const original of footprints){
+    const business=mappedBuildings.get(original);
+    const firstStorefront=storefronts.length;
     const footprint=original.filter(([x,z],index)=>index===0||
       x!==original[index-1][0]||z!==original[index-1][1]);
     if(footprint.length<3) continue;
@@ -67,7 +71,7 @@ export function buildChisapani({scene,footprints,heightAt,roadNear,random,onFrui
     const orientation=Math.sign(T.ShapeUtils.area(points));
     const trim=[0x416965,0xc7b592,0x794f3e,0x526d83][Math.abs(Math.floor(center.x+center.y))%4];
     let shopEdge=-1, bestExposure=0;
-    if(frontage){
+    if(frontage||business){
       for(let i=0;i<points.length;i++){
         const a=points[i],b=points[(i+1)%points.length];
         const length=a.distanceTo(b);
@@ -81,6 +85,11 @@ export function buildChisapani({scene,footprints,heightAt,roadNear,random,onFrui
           bestExposure=exposure;
         }
       }
+    }
+
+    if(business&&shopEdge<0){
+      // A mapped business may be set back from the road or face an unmapped forecourt.
+      shopEdge=points.findIndex((point,i)=>point.distanceToSquared(points[(i+1)%points.length])===maxLength);
     }
 
     for(let i=0;i<points.length;i++){
@@ -126,6 +135,8 @@ export function buildChisapani({scene,footprints,heightAt,roadNear,random,onFrui
       quad(point(0,groundA-level-.06,.013),point(length,groundB-level-.06,.013),
         point(length,groundB-level+.23,.013),point(0,groundA-level+.23,.013),0x7f7665);
       const shop=i===shopEdge;
+      const shopRoad=shop?roadNear(mid.x,mid.y):null;
+      const awningDepth=shopRoad?Math.min(1.55,shopRoad.distance-shopRoad.width-.45):0;
       const storefrontLevel=Math.min(buildingLevel,heightAt(mid.x,mid.y));
       const bays=Math.min(4,Math.max(1,Math.floor(length/(shop?3:3.5))));
       const bay=length/bays;
@@ -159,11 +170,16 @@ export function buildChisapani({scene,footprints,heightAt,roadNear,random,onFrui
           block(l+.08,r-.08,.14,stall===1?.77:.58,.12,.40,0x776349);
         }
         panel(l,r,2.18,2.32,.131,stall===1?0xb17730:0xc0b7a1);
+        const [x,y,z]=point(center,awningDepth>=.55?2.19:2.46,0);
+        // Mix position bits so the selection is stable and independent of the scenery RNG.
+        const key=Math.imul(Math.round(x*100),73856093)^Math.imul(Math.round(z*100),19349663);
+        const rank=Math.imul(key^(key>>>16),0x45d9f3b)>>>0;
+        storefronts.push({x,y,z,rank,normal:outward,width:Math.min(r-l,3.1),
+          depth:awningDepth>=.55?awningDepth+.023:.17});
       }
       if(shop){
         level=storefrontLevel;
-        const nearest=roadNear(mid.x,mid.y);
-        const depth=Math.min(1.55,nearest.distance-nearest.width-.45);
+        const depth=awningDepth;
         if(depth<.55) continue;
         const canopy=Math.floor(Math.abs(a.x))%3===0?0x448690:0x828f8d;
         quad(point(.06,2.67,0),point(length-.06,2.67,0),
@@ -198,6 +214,13 @@ export function buildChisapani({scene,footprints,heightAt,roadNear,random,onFrui
           }
         }
       }
+    }
+    if(business&&storefronts.length>firstStorefront){
+      const closest=storefronts.slice(firstStorefront).reduce((best,shop)=>{
+        const {x,y:z}=business.location;
+        return Math.hypot(shop.x-x,shop.z-z)<Math.hypot(best.x-x,best.z-z)?shop:best;
+      });
+      closest.name=business.name;
     }
     // Split roof triangles along the ridge so irregular mapped footprints retain their shape.
     for(const indices of T.ShapeUtils.triangulateShape(points,[])){
@@ -256,6 +279,7 @@ export function buildChisapani({scene,footprints,heightAt,roadNear,random,onFrui
   const buildings=new T.Mesh(geometry,material);
   buildings.castShadow=buildings.receiveShadow=true;
   scene.add(buildings);
+  await addStorefrontSigns(scene,storefronts);
   return (x,z)=>{
     const footprints=grid.get(coordinate(x,z));
     return footprints?.some(polygon=>{

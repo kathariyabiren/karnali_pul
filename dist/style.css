@@ -63,9 +63,9 @@ body.drawing-view canvas{cursor:default}
 
 @font-face{
   font-family:"Noto Sans Devanagari";
-  src:url("./fonts/NotoSansDevanagari-Bold.ttf") format("truetype");
+  src:url("./fonts/NotoSansDevanagari.ttf") format("truetype");
   font-style:normal;
-  font-weight:700;
+  font-weight:100 900;
 }
 
 .boat-choice{display:flex;align-items:center;gap:8px;margin-top:8px;font-size:13px}

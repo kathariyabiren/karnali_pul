@@ -5,7 +5,7 @@ import {createBoat,raftLength,raftWidth} from './boat.js?v=blue-rd365xl';
 import {createBoat as createMotorboat} from './motorboat.js';
 import {addPavementDetail,buildApproaches,setPavementUV} from './approaches.js?v=bazar-footpaths';
 import {createBazarActivity} from './bazar-activity.js?v=bazar-footpaths';
-import {buildChisapani} from './town.js?v=bazar-activity';
+import {buildChisapani} from './town.js?v=storefront-signs';
 import {createIrrigationIntake} from './irrigation.js';
 
 const $ = selector => document.querySelector(selector);
@@ -653,7 +653,7 @@ async function runWalkthrough(){
   });
 
   const stalls=[];
-  const townContains=buildChisapani({scene,footprints:mapData.buildings,
+  const townContains=await buildChisapani({scene,footprints:mapData.buildings,
     heightAt:meshHeight,
     roadNear:highways.nearest,random,onFruitStall:stall=>stalls.push(stall)});
   const activity=createBazarActivity({scene,roadPose:highways.roadPose,townContains,
