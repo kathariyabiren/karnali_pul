@@ -1,13 +1,15 @@
 import * as T from 'three';
 import {canalTerrainOffsets,canalTerrainRows,canalTerrainSpacing,canalTerrainStart} from './map/canal-elevation.js';
+import {createDrive} from './drive.js?v=refined-models';
+import {createSceneAudio} from './scene-audio.js?v=first-person-drive';
 import {monitorMobileQuality} from './mobile-quality.js';
 import {addCloudShadows,addTerrainDetail,cloudShadowSource,createSkyMaterial} from './landscape.js?v=mountain-surface';
 import {addVegetation} from './vegetation.js?v=simple-bazar-trees';
 import {createBoat,raftLength,raftWidth} from './boat.js?v=blue-rd365xl';
 import {createBoat as createMotorboat} from './motorboat.js';
-import {addPavementDetail,buildApproaches,setPavementUV} from './approaches.js?v=narrow-stair-access';
-import {createBazarActivity} from './bazar-activity.js?v=triple-crowds';
-import {buildChisapani} from './town.js?v=civic-map-data';
+import {addPavementDetail,buildApproaches,setPavementUV} from './approaches.js?v=scene-refinement';
+import {createBazarActivity} from './bazar-activity.js?v=scene-refinement';
+import {buildChisapani} from './town.js?v=scene-refinement';
 import {createIrrigationIntake} from './irrigation.js?v=narrow-stair-access';
 
 const $ = selector => document.querySelector(selector);
@@ -804,6 +806,38 @@ async function runWalkthrough(){
   const updateVegetation=addVegetation({scene,sampleGround:sampleVegetationGround,random,plantings,
     skyUniforms:sky.material.uniforms});
 
+  // Use the same wet pixels as the shader to determine where a reflection
+  // can contribute. The intake is modelled separately and has its own bounds.
+  const waterBounds=[new T.Box3(new T.Vector3(-402,-4,76),new T.Vector3(-282,4,223))];
+  const waterTile=32;
+  for(let row=0;row<gridHeight;row+=waterTile){
+    for(let col=0;col<gridWidth;col+=waterTile){
+      let left=Infinity,right=-Infinity,top=Infinity,bottom=-Infinity;
+      for(let v=row;v<Math.min(row+waterTile,gridHeight);v++){
+        for(let u=col;u<Math.min(col+waterTile,gridWidth);u++){
+          if(maskPixels[(v*gridWidth+u)*4]<78) continue;
+          left=Math.min(left,u);right=Math.max(right,u);
+          top=Math.min(top,v);bottom=Math.max(bottom,v);
+        }
+      }
+      if(!Number.isFinite(left)) continue;
+      const bounds=new T.Box3();
+      for(const u of [left-2,right+2]){
+        for(const v of [top-2,bottom+2]){
+          const east=(u-originU)*pixelMeters,south=(v-originV)*pixelMeters;
+          const x=east*axisEast+south*axisSouth,z=-east*axisSouth+south*axisEast;
+          const y=waterLevel(z);
+          bounds.expandByPoint(new T.Vector3(x,y-2,z));
+          bounds.expandByPoint(new T.Vector3(x,y+2,z));
+        }
+      }
+      waterBounds.push(bounds);
+    }
+  }
+  const reflectionFrustum=new T.Frustum(),reflectionViewProjection=new T.Matrix4();
+  const fogDensity={value:scene.fog.density};
+  const fogColor={value:scene.fog.color.clone().convertLinearToSRGB()};
+  const riverReflection={value:0};
   const reflectionTarget=new T.WebGLRenderTarget(1,1,{
     type:renderer.extensions.has('EXT_color_buffer_float')?T.HalfFloatType:T.UnsignedByteType
   });
@@ -821,17 +855,21 @@ async function runWalkthrough(){
       time:{value:0},cloudTime:sky.material.uniforms.time,sun:{value:sunDirection},channelMask:{value:waterMask},
       origin:{value:new T.Vector2(originU,originV)},invPixelMeters:{value:1/pixelMeters},
       axis:{value:new T.Vector2(axisEast,axisSouth)},
-      reflectionMap:{value:reflectionTarget.texture},reflectionMatrix:{value:reflectionMatrix},
+      reflectionMap:{value:reflectionTarget.texture},reflectionMatrix:{value:reflectionMatrix},riverReflection,
+      atmosphereColor:fogColor,atmosphereDensity:fogDensity,
       wake:{value:new T.Vector4()},wakeStrength:{value:0},boatWakes:{value:boatWakes},boatWakeStrengths:{value:boatWakeStrengths},boatWakeCount:{value:0},waterLight,waterGlint,waterHaze
     },
-    vertexShader:`varying vec3 point;varying vec4 reflected;uniform mat4 reflectionMatrix;
+    vertexShader:`varying vec3 point;varying vec4 reflected;varying float riverFogDepth;uniform mat4 reflectionMatrix;
       void main(){
         point=(modelMatrix*vec4(position,1.)).xyz;
         point.y=2.-point.z*.0027;
         reflected=reflectionMatrix*vec4(point,1.);
-        gl_Position=projectionMatrix*viewMatrix*vec4(point,1.);
+        vec4 eyePoint=viewMatrix*vec4(point,1.);
+        riverFogDepth=-eyePoint.z;
+        gl_Position=projectionMatrix*eyePoint;
       }`,
-    fragmentShader:`varying vec3 point;varying vec4 reflected;uniform float time;uniform vec3 sun;
+    fragmentShader:`varying vec3 point;varying vec4 reflected;varying float riverFogDepth;
+      uniform float time,riverReflection,atmosphereDensity;uniform vec3 sun,atmosphereColor;
       uniform sampler2D channelMask;uniform sampler2D reflectionMap;
       uniform vec2 origin;uniform float invPixelMeters;uniform vec2 axis;
       uniform vec4 wake;uniform float wakeStrength;
@@ -893,7 +931,6 @@ async function runWalkthrough(){
         if(channel.r<.54&&!intake) discard;
         if(intake) channel.g=max(channel.g,.69);
 
-        float dist=length(cameraPosition-point);
         float footprint=max(length(dFdx(p)),length(dFdy(p)));
         float flowScale=intake?.35:1.;
         // The side intake draws water across the river-facing gates, then
@@ -957,22 +994,24 @@ async function runWalkthrough(){
         float distortion=mix(.043,.20,smoothstep(0.,.46,view.y));
         vec2 reflectionUV=projected+vec2(-slope.x,slope.y)*distortion;
         vec2 border=min(projected,1.-projected);
-        float reflectionWeight=smoothstep(0.,.07,min(border.x,border.y))*step(0.,reflected.w);
+        float reflectionWeight=riverReflection*smoothstep(0.,.07,min(border.x,border.y))*step(0.,reflected.w);
         float blur=.0032+.0027*(1.-viewNormal);
         vec3 reflection=sampleReflection(clamp(reflectionUV,vec2(.008),vec2(.992)),blur);
         reflection=mix(waterHaze*vec3(.775,.843,.831),reflection,reflectionWeight);
         color=mix(color,reflection*.91,fresnel*(.88-shallow*.28));
 
         float sunDot=max(dot(reflect(-sun,n),view),0.);
-        color+=(pow(sunDot,190.)*.81+pow(sunDot,34.)*.084)*waterGlint*(1.-.7*shade);
+        color+=(pow(sunDot,132.)*.49+pow(sunDot,31.)*.092)*waterGlint*(1.-.7*shade);
         float bankBreakup=noise(p*vec2(.25,.14)-vec2(-.065,.21)*time);
         float bankFoam=(1.-smoothstep(.53,.65,channel.g))*smoothstep(.68,.88,bankBreakup);
         color=mix(color,vec3(.57,.60,.52)*waterLight,bankFoam*.21);
         color+=vec3(.077,.105,.093)*waterLight*trailGlint*(1.-.28*shade);
-        color=mix(color,waterHaze,1.-exp(-dist*dist*.00000024));
+
         gl_FragColor=vec4(color,1.);
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
+        float haze=1.-exp(-pow(atmosphereDensity*riverFogDepth,2.));
+        gl_FragColor.rgb=mix(gl_FragColor.rgb,atmosphereColor,haze);
       }`
   }));
   river.rotation.x=-Math.PI/2;
@@ -982,8 +1021,20 @@ async function runWalkthrough(){
   const previousReflectionRotation=new T.Quaternion();
   let previousReflectionTime=-Infinity;
   let reflectionInterval=0,reflectionQuality=1;
-  timeSelect.addEventListener('change',()=>{previousReflectionTime=-Infinity;});
+  timeSelect.addEventListener('change',()=>{
+    previousReflectionTime=-Infinity;
+    fogDensity.value=scene.fog.density;
+    fogColor.value.copy(scene.fog.color).convertLinearToSRGB();
+  });
   function renderReflection(){
+    camera.updateMatrixWorld();
+    reflectionViewProjection.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse);
+    reflectionFrustum.setFromProjectionMatrix(reflectionViewProjection);
+    if(!waterBounds.some(bounds=>reflectionFrustum.intersectsBox(bounds))){
+      riverReflection.value=0;
+      previousReflectionTime=-Infinity;
+      return;
+    }
     const cloudTime=sky.material.uniforms.time.value;
     const age=cloudTime-previousReflectionTime;
     if(age<reflectionInterval||(age<.28&&previousReflectionPosition.equals(camera.position)
@@ -1008,6 +1059,7 @@ async function runWalkthrough(){
     renderer.shadowMap.autoUpdate=false;
     renderer.setRenderTarget(reflectionTarget);
     renderer.render(scene,reflectionCamera);
+    riverReflection.value=1;
     renderer.setRenderTarget(null);
     renderer.shadowMap.autoUpdate=true;
     renderer.clippingPlanes=[];
@@ -1083,6 +1135,8 @@ async function runWalkthrough(){
       if(++herdSize>=4) break;
     }
   }
+  const audio=createSceneAudio();
+  const vehicleSounds=[];
   const activity=createBazarActivity({scene,roadPose:highways.roadPose,trafficRoute:highways.trafficRoute,
     bridgeLength:xEnd-xStart,boatTrips,boatWakes,boatWakeStrengths,meadowCows,townContains,
     stalls});
@@ -1149,6 +1203,19 @@ async function runWalkthrough(){
   let mode='intro', drag=null, yaw=0, pitch=0, elapsed=0;
   let density=$('#intro-density').value;
   camera.rotation.order='YXZ';
+  const supportsCar=road=>road.kind!=='path'&&road.area!=='Irrigation staircase access';
+  function drivingRoad(x,z,margin=0){
+    if(x>=xStart&&x<=xEnd&&Math.abs(z)<=trafficRail+margin){
+      return {x,z:0,width:trafficRail,y:deckSurface(x,z),yaw:-Math.PI/2};
+    }
+    const road=highways.nearest(x,z,supportsCar);
+    const apron=highways.junctionHeight(x,z);
+    if(!road||(apron===null&&road.distance>road.width+margin)) return null;
+    return {...road,y:apron??road.y-.015*Math.min(road.distance,road.width)};
+  }
+  const drive=createDrive({scene,roadAt:drivingRoad,buildingAt:townContains});
+  const driveSpeed=$('#drive-speed');
+  let drivingSpeed=0;
   function walkingHeight(x,z){
     if(x>=xStart&&x<=xEnd&&Math.abs(z)<=4.42) return deckSurface(x,z);
     const apronHeight=irrigation.stairHeight(x,z)??highways.junctionHeight(x,z);
@@ -1190,8 +1257,18 @@ async function runWalkthrough(){
       walkView.yaw=yaw;
       walkView.pitch=pitch;
     }
+    if(mode==='drive'){
+      viewer.set(drive.position.x,drive.position.y+1.72,drive.position.z);
+      walkView.yaw=drive.heading;
+      walkView.pitch=0;
+    }
+    if(next==='drive'){
+      drive.enter(viewer.x,viewer.z,mode==='walk'?yaw:walkView.yaw);
+      yaw=pitch=0;
+      drivingSpeed=0;
+    }
     if(next==='fly'){
-      if(mode==='walk'){
+      if(mode==='walk'||mode==='drive'){
         flightPosition.set(viewer.x,walkingHeight(viewer.x,viewer.z)+42,viewer.z);
         pitch=-.32;
       }else{
@@ -1214,13 +1291,18 @@ async function runWalkthrough(){
       pitch=walkView.pitch;
     }
     mode=next;
-    const active=next!=='intro', flying=next==='fly', boating=next==='boat';
+    const active=next!=='intro', flying=next==='fly', boating=next==='boat', driving=next==='drive';
+    if(active) audio.unlock();
     craft.model.visible=boating;
+    drive.cabin.visible=driving;
     if(!boating) river.material.uniforms.wakeStrength.value=0;
     $('#boat-panel').hidden=!boating;
+    $('#drive-panel').hidden=!driving;
+    $('#touch-brake').hidden=!driving;
+    $('#drive-car').textContent=driving?'Exit car':'Drive car';
     $('#board-boat').hidden=boating;
-    $('#touch [data-key="KeyA"]').ariaLabel=boating?'Steer left':'Step left';
-    $('#touch [data-key="KeyD"]').ariaLabel=boating?'Steer right':'Step right';
+    $('#touch [data-key="KeyA"]').ariaLabel=(boating||driving)?'Steer left':'Step left';
+    $('#touch [data-key="KeyD"]').ariaLabel=(boating||driving)?'Steer right':'Step right';
     document.body.classList.toggle('walking',active);
     intro.hidden=active;
     route.hidden=next!=='walk';
@@ -1230,7 +1312,11 @@ async function runWalkthrough(){
     $('#touch-flight').hidden=!flying||!touchDevice;
     toggleFlight.textContent=boating?'Back to bridge':flying?'Land on bridge':'Fly';
     toggleFlight.title=boating?'Return to your last position on the bridge':flying?'Return to your last position on the bridge (F)':'Enter flight mode (F)';
-    if(boating){
+    if(driving){
+      controlText.innerHTML=touchDevice
+        ? 'Up / down to drive or reverse · Left / right to steer · Drag to look'
+        : '<kbd>W / S</kbd> Drive / reverse <span class="divider">/</span> <kbd>A / D</kbd> Steer <span class="divider">/</span> <kbd>Space</kbd> Brake <span class="divider">/</span> Drag to look';
+    }else if(boating){
       controlText.innerHTML=touchDevice
         ? 'Hold up to go forward · Left and right steer · Drag to look'
         : '<kbd>W / S</kbd> Forward / reverse <span class="divider">/</span> <kbd>A / D</kbd> Steer <span class="divider">/</span> Drag to look <span class="divider">/</span> <kbd>Shift</kbd> Boost';
@@ -1270,6 +1356,16 @@ async function runWalkthrough(){
     keys.clear();
     canvas.focus({preventScroll:true});
   });
+  const soundButton=$('#sound');
+  let muted=false;
+  soundButton.addEventListener('click',()=>{
+    muted=!muted;
+    if(!muted) audio.unlock();
+    audio.setMuted(muted);
+    soundButton.setAttribute('aria-pressed',String(!muted));
+    soundButton.textContent=muted?'Sound off':'Sound on';
+    canvas.focus({preventScroll:true});
+  });
   const densitySelects=document.querySelectorAll('[data-density]');
   for(const select of densitySelects){
     select.value=density;
@@ -1279,6 +1375,8 @@ async function runWalkthrough(){
       activity.setDensity(density);
     });
   }
+  $('#start-drive').addEventListener('click',()=>{jump(0);setMode('drive');});
+  $('#drive-car').addEventListener('click',()=>setMode(mode==='drive'?'walk':'drive'));
   $('#start-boat').addEventListener('click',()=>{jump(0);setMode('boat');});
   $('#board-boat').addEventListener('click',()=>setMode('boat'));
   $('#overview').addEventListener('click',()=>setMode('intro'));
@@ -1312,7 +1410,7 @@ async function runWalkthrough(){
     canvas.focus({preventScroll:true});
   });
   document.querySelectorAll('[data-intake-view]').forEach(button=>button.addEventListener('click',showIntake));
-  toggleFlight.addEventListener('click',()=>setMode(mode==='walk'?'fly':'walk'));
+  toggleFlight.addEventListener('click',()=>setMode(mode==='walk'||mode==='drive'?'fly':'walk'));
   document.querySelectorAll('[data-stop]').forEach(button=>{
     button.addEventListener('click',()=>{jump(Number(button.dataset.stop));canvas.focus();});
   });
@@ -1325,7 +1423,8 @@ async function runWalkthrough(){
   canvas.addEventListener('pointermove',event=>{
     if(drag?.id!==event.pointerId) return;
     yaw-=(event.clientX-drag.x)*.0042;
-    const pitchLimit=mode==='fly'?Math.PI/2:1.48;
+    if(mode==='drive') yaw=clamp(yaw,-1.65,1.65);
+    const pitchLimit=mode==='fly'?Math.PI/2:mode==='drive'?.85:1.48;
     pitch=clamp(pitch-(event.clientY-drag.y)*.0042,-pitchLimit,pitchLimit);
     drag.x=event.clientX;
     drag.y=event.clientY;
@@ -1353,7 +1452,7 @@ async function runWalkthrough(){
       }
       return;
     }
-    if(movementKeys.includes(event.code)||(mode==='fly'&&['KeyE','KeyQ'].includes(event.code))){
+    if(movementKeys.includes(event.code)||(mode==='drive'&&event.code==='Space')||(mode==='fly'&&['KeyE','KeyQ'].includes(event.code))){
       event.preventDefault();
       keys.add(event.code);
     }
@@ -1413,6 +1512,11 @@ async function runWalkthrough(){
       const throttle=held('KeyW','ArrowUp')-held('KeyS','ArrowDown');
       const steering=held('KeyD','ArrowRight')-held('KeyA','ArrowLeft');
       sail(dt,throttle,steering,held('ShiftLeft','ShiftRight'));
+    }else if(mode==='drive'){
+      const throttle=held('KeyW','ArrowUp')-held('KeyS','ArrowDown');
+      const steering=held('KeyD','ArrowRight')-held('KeyA','ArrowLeft');
+      drivingSpeed=drive.update(dt,throttle,steering,held('Space'),camera,yaw,pitch);
+      driveSpeed.textContent=Math.round(drivingSpeed)+' km/h';
     }else if(mode!=='intro'){
       const forward=held('KeyW','ArrowUp')-held('KeyS','ArrowDown');
       const lateral=held('KeyD')-held('KeyA');
@@ -1463,13 +1567,15 @@ async function runWalkthrough(){
       camera.lookAt(narrow?-68:-106,32,0);
       camera.translateX(narrow?0:-48);
     }
-    const width=mode==='walk'?44:310;
+    const width=mode==='drive'?78:mode==='walk'?44:310;
     if(width!==shadowWidth){
       Object.assign(sun.shadow.camera,{left:-width,right:width,top:width,bottom:-width});
       sun.shadow.camera.updateProjectionMatrix();
       shadowWidth=width;
     }
-    if(mode==='walk'){
+    if(mode==='drive'){
+      shadowCenter.copy(drive.position);
+    }else if(mode==='walk'){
       shadowCenter.set(Math.round(viewer.x/5)*5,walkingHeight(viewer.x,viewer.z),
         Math.round(viewer.z/5)*5);
     }else{
@@ -1477,7 +1583,9 @@ async function runWalkthrough(){
     }
     sun.target.position.copy(shadowCenter);
     sun.position.copy(shadowCenter).addScaledVector(sunDirection,260);
-    river.material.uniforms.boatWakeCount.value=activity.update(elapsed,camera);
+    vehicleSounds.length=0;
+    river.material.uniforms.boatWakeCount.value=activity.update(elapsed,camera,vehicleSounds);
+    audio.update(mode,boatSpeed,craft===boats.motorboat,vehicleSounds,camera,drivingSpeed/3.6);
     updateVegetation(camera.position);
     renderReflection();
     sky.position.copy(camera.position);
@@ -1489,4 +1597,5 @@ async function runWalkthrough(){
   $('#start').textContent='Start walking';
   $('#start-flight').hidden=false;
   $('#start-boat').hidden=false;
+  $('#start-drive').hidden=false;
 }

@@ -11,7 +11,8 @@ export function setPavementUV(uv,index,x,z){
   uv.setXY(index,x/12,z/6);
 }
 
-export function addPavementDetail(surface){
+export function addPavementDetail(surface,gravel=false){
+  surface.customProgramCacheKey=()=>gravel?'gravel-road':'asphalt-road';
   surface.onBeforeCompile=shader=>{
     shader.vertexShader=`varying vec2 pavementPosition;\n${shader.vertexShader}`
       .replace('#include <begin_vertex>',`#include <begin_vertex>
@@ -25,7 +26,13 @@ export function addPavementDetail(surface){
       float coarse=valueNoise(asphalt*.37);
       float irregular=valueNoise(rotateNoise(asphalt)*1.48+coarse*3.);
       float detail=1.-smoothstep(.18,.85,max(length(dFdx(asphalt)),length(dFdy(asphalt))));
-      diffuseColor.rgb*=.91+coarse*.19+(irregular-.5)*.16*detail;`);
+      ${gravel?`
+      float footprint=max(length(dFdx(asphalt)),length(dFdy(asphalt)));
+      float stones=valueNoise(rotateNoise(asphalt)*17.);
+      float flecks=smoothstep(.53,.85,stones)*(1.-smoothstep(.032,.11,footprint));
+      float ruts=valueNoise(rotateNoise(asphalt)*vec2(2.6,.53));
+      diffuseColor.rgb*=.76+coarse*.30+(irregular-.5)*.17*detail+(ruts-.5)*.07+flecks*.17;
+      `:`diffuseColor.rgb*=.91+coarse*.19+(irregular-.5)*.16*detail;`}`);
   };
 }
 
@@ -98,7 +105,7 @@ function makePath(points,{sampleHeight,joinHeight,width,area,kind,bridges=[],wat
   }
   return raw.map(({point:p,node,distance},index)=>{
     const tangent=raw[Math.min(index+1,raw.length-1)].point.clone().sub(raw[Math.max(0,index-1)].point).normalize();
-    return {x:p.x,z:p.z,y:heights[index],distance,nx:-tangent.z,nz:tangent.x,width,area,node,
+    return {x:p.x,z:p.z,y:heights[index],distance,nx:-tangent.z,nz:tangent.x,width,area,kind,node,
       bridge:spans.has(index),spanStart:spanStarts.has(index)};
   });
 }
@@ -303,12 +310,13 @@ export async function buildApproaches({data,network,scene,start,end,grade,deckSu
     }
   }
 
-  function nearest(x,z){
+  function nearest(x,z,accept){
     const entries=index.get(Math.floor(x/cell)+','+Math.floor(z/cell));
     if(!entries) return null;
     let bestSq=Infinity, closest=null, onPavement=false;
     for(const entry of entries){
       const {a,dx,dz,lengthSq}=entry;
+      if(accept&&!accept(a)) continue;
       const t=clamp(((x-a.x)*dx+(z-a.z)*dz)/lengthSq,0,1);
       const px=a.x+dx*t,pz=a.z+dz*t;
       const distanceSq=(x-px)**2+(z-pz)**2;
@@ -323,7 +331,7 @@ export async function buildApproaches({data,network,scene,start,end,grade,deckSu
     const {entry,t}=closest;
     const {a,b}=entry;
     return {x:closest.x,z:closest.z,distance:Math.sqrt(bestSq),
-      y:T.MathUtils.lerp(a.y,b.y,t),width:a.width,area:a.area,bridge:a.bridge&&b.bridge};
+      y:T.MathUtils.lerp(a.y,b.y,t),yaw:Math.atan2(-entry.dx,-entry.dz),width:a.width,area:a.area,bridge:a.bridge&&b.bridge};
   }
 
   const paved=new T.MeshStandardMaterial({map:roadTexture,roughness:1,side:T.DoubleSide});
@@ -341,6 +349,7 @@ export async function buildApproaches({data,network,scene,start,end,grade,deckSu
     scene.add(apron);
   }
   const shoulder=new T.MeshStandardMaterial({color:0x84765b,roughness:1,side:T.DoubleSide});
+  addPavementDetail(shoulder,true);
   const marking=new T.MeshStandardMaterial({color:0xc7c5b2,roughness:1,side:T.DoubleSide});
   const edgePaint=new T.MeshStandardMaterial({color:0xd6a737,roughness:1,side:T.DoubleSide});
   function dashes(path,period){
@@ -361,7 +370,7 @@ export async function buildApproaches({data,network,scene,start,end,grade,deckSu
     return result;
   }
   const dirt=new T.MeshStandardMaterial({color:0x887960,roughness:1,side:T.DoubleSide});
-  addPavementDetail(dirt);
+  addPavementDetail(dirt,true);
   const guard=new T.MeshStandardMaterial({color:0x8d9090,roughness:.76,side:T.DoubleSide});
   const roadBatches=new Map(),bridgeFaces=[];
   function ribbon(paths,surface,inner,outer,lift=0){

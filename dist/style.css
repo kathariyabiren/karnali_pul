@@ -40,6 +40,7 @@ kbd{font:700 12px system-ui;border:1px solid #e1efdc80;padding:3px 5px}
 #touch button{height:44px;touch-action:none}
 #touch button:first-child{grid-column:2}
 #touch button:nth-child(2){grid-column:1}
+#touch-brake{grid-column:1/-1}
 #error{position:fixed;bottom:14px;left:18px;max-width:80%;background:#142827;padding:12px}
 @media (max-width:550px){header{font-size:11px}h1{font-size:clamp(65px,16vw,100px)}#controls{font-size:12px}footer{gap:6px}#overview{font-size:12px}}
 #credits{position:fixed;right:clamp(18px,4vw,62px);bottom:7px;color:#e6eee7;font-size:10px;text-shadow:0 1px 3px #14201d}
@@ -52,7 +53,7 @@ body.drawing-view canvas{cursor:default}
 .drawing-link:focus-visible{outline:2px solid var(--lime);outline-offset:4px}
 .intro-actions{display:flex;flex-wrap:wrap;gap:8px}
 #start-flight,#start-boat{padding:12px 16px;font-weight:700}
-#flight,#boat-panel{position:fixed;right:clamp(18px,4vw,62px);top:clamp(65px,10vw,92px);width:min(260px,calc(100vw - 36px));padding:12px 14px;background:#142827dc;border:1px solid #ffffff44}
+#flight,#boat-panel,#drive-panel{position:fixed;right:clamp(18px,4vw,62px);top:clamp(65px,10vw,92px);width:min(260px,calc(100vw - 36px));padding:12px 14px;background:#142827dc;border:1px solid #ffffff44}
 #top-view{margin-top:9px;padding:6px 10px;font-size:14px}
 #mode-actions{display:flex;flex-wrap:wrap;gap:6px;margin-left:auto}
 #mode-actions button{padding:8px 12px;font-size:14px}

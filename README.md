@@ -21,6 +21,10 @@ Open http://localhost:4173/ in a WebGL-capable browser and choose **Start walkin
 
 Choose **Start flying** on the opening screen or **Fly** while walking. **WASD** moves horizontally, **E** ascends, **Q** descends, and **Shift** boosts. Drag to look around. **T** or **Top view** places you directly above the bridge and points the camera straight down. **F** toggles flight during exploration. **Land on bridge** returns to the last walking position. Touchscreens have on-screen movement and altitude controls.
 
+## Drive the roads
+
+Choose **Drive car** from the opening screen or while exploring. Use **W/S** to drive or reverse, **A/D** to steer, and **Space** to brake. Drag to look around the cockpit. Touch screens use the direction and brake buttons. **Exit car** returns you to Walk mode at the car’s position.
+
 ## Take a boat ride
 
 Use the **Boat** selector during the ride to switch between the faster wooden motorboat and a blue Saturn RD365XL-inspired inflatable raft. The 12 ft × 5 ft 3 in proportions, 17 in tubes, two thwarts, black rub strake, and 140 mm air floor follow the [RD365XL specifications](https://www.boatstogo.com/12-river-inflatable-rafts-rd365xl.asp).

@@ -6,14 +6,16 @@ const roofs=[0x8e989d,0x658688,0x926551,0x677076,0xaaa9a0,0x638899];
 const glass=0x343735;
 
 export async function buildChisapani({scene,footprints,heightAt,roadNear,random,onFruitStall}){
-  const positions=[],colors=[],surfaces=[],storefronts=[];
+  const storefronts=[],batches=new Map();
+  let batch,groundLevel=0;
   const color=new T.Color();
   function triangle(a,b,c,hex,ribAxis=null){
-    positions.push(...a,...b,...c);
+    batch.positions.push(...a,...b,...c);
     color.setHex(hex);
-    for(const [x,,z] of [a,b,c]){
-      colors.push(color.r,color.g,color.b);
-      surfaces.push(ribAxis?x*ribAxis.x+z*ribAxis.y:0,ribAxis?1:0);
+    for(const [x,y,z] of [a,b,c]){
+      const contact=.75+.25*T.MathUtils.smoothstep(y-groundLevel,0,1.35);
+      batch.colors.push(color.r*contact,color.g*contact,color.b*contact);
+      batch.surfaces.push(ribAxis?x*ribAxis.x+z*ribAxis.y:0,ribAxis?1:0);
     }
   }
   function quad(a,b,c,d,hex,ribAxis=null){
@@ -33,13 +35,19 @@ export async function buildChisapani({scene,footprints,heightAt,roadNear,random,
     if(footprint.length<3) continue;
     const points=footprint.map(([x,z])=>new T.Vector2(x,z));
     const center=points.reduce((total,p)=>total.add(p),new T.Vector2()).multiplyScalar(1/points.length);
+    // Spatial batches let the view and both shadow/reflection passes
+    // reject buildings on the other side of town.
+    const key=Math.floor(center.x/176)+','+Math.floor(center.y/176);
+    if(!batches.has(key)) batches.set(key,{positions:[],colors:[],surfaces:[]});
+    batch=batches.get(key);
+    groundLevel=heightAt(center.x,center.y);
     const area=Math.abs(T.ShapeUtils.area(points));
     const road=roadNear(center.x,center.y);
     const frontage=road&&road.distance<28;
     const height=2.75+((frontage&&area>36&&random()<.56)||(area>100&&random()<.50)?2.55:0)+random()*.62;
     const ground=footprint.map(([x,z])=>heightAt(x,z));
     const foundation=Math.min(...ground)-.25;
-    const eaves=Math.max(heightAt(center.x,center.y),Math.max(...ground)-.45)+height;
+    const eaves=Math.max(groundLevel,Math.max(...ground)-.45)+height;
     const baseWall=wallColors[Math.floor(random()*wallColors.length)];
     const wall=civic==='police'?0xd6d9d2:civic==='hospital'?0xe1dfd0:baseWall;
     const roof=roofs[Math.floor(random()*roofs.length)];
@@ -263,11 +271,6 @@ export async function buildChisapani({scene,footprints,heightAt,roadNear,random,
     }
   }
 
-  const geometry=new T.BufferGeometry();
-  geometry.setAttribute('position',new T.Float32BufferAttribute(positions,3));
-  geometry.setAttribute('color',new T.Float32BufferAttribute(colors,3));
-  geometry.setAttribute('surface',new T.Float32BufferAttribute(surfaces,2));
-  geometry.computeVertexNormals();
   const material=new T.MeshStandardMaterial({
     vertexColors:true,roughness:.89,side:T.DoubleSide
   });
@@ -298,9 +301,17 @@ export async function buildChisapani({scene,footprints,heightAt,roadNear,random,
         float ribVisibility=1.0-smoothstep(0.03,0.14,fwidth(vSurface.x));
         diffuseColor.rgb*=1.0+0.14*grain+0.25*stains+0.16*ribs*ribVisibility*vSurface.y;`);
   };
-  const buildings=new T.Mesh(geometry,material);
-  buildings.castShadow=buildings.receiveShadow=true;
-  scene.add(buildings);
+  for(const {positions,colors,surfaces} of batches.values()){
+    const geometry=new T.BufferGeometry();
+    geometry.setAttribute('position',new T.Float32BufferAttribute(positions,3));
+    geometry.setAttribute('color',new T.Float32BufferAttribute(colors,3));
+    geometry.setAttribute('surface',new T.Float32BufferAttribute(surfaces,2));
+    geometry.computeVertexNormals();
+    const buildings=new T.Mesh(geometry,material);
+    buildings.name='Chisapani building tile';
+    buildings.castShadow=buildings.receiveShadow=true;
+    scene.add(buildings);
+  }
   await addStorefrontSigns(scene,storefronts);
   return (x,z)=>{
     const footprints=grid.get(coordinate(x,z));

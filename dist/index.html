@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="description" content="Walk across or fly over Nepal’s Karnali Bridge in Chisapani.">
 <title>Karnali Bridge Walk</title>
-<link rel="stylesheet" href="./style.css?v=crowd-density">
+<link rel="stylesheet" href="./style.css?v=first-person-drive">
 </head>
 <body>
 <div id="world" aria-label="Interactive three-dimensional view of Karnali Bridge"></div>
@@ -21,10 +21,11 @@
 <main id="intro">
   <p class="eyebrow">A WALK ACROSS THE KARNALI RIVER</p>
   <h1>Karnali<br>Bridge</h1>
-  <p class="description">Explore the bridge on foot, from the air, or by boat on the Karnali River.</p>
+  <p class="description">Explore the bridge on foot, by car, from the air, or by boat on the Karnali River.</p>
   <div class="intro-actions">
     <button id="start" type="button" disabled>Loading the bridge…</button>
     <button id="start-flight" type="button" hidden>Start flying</button>
+    <button id="start-drive" type="button" hidden>Drive car</button>
     <button id="start-boat" type="button" hidden>Boat ride</button>
   </div>
   <label class="density-picker" for="intro-density">Crowd and traffic
@@ -66,12 +67,16 @@
     </select>
   </label>
 </aside>
+<aside id="drive-panel" aria-label="Driving status" hidden>
+  <div class="route-title"><span>DRIVING</span><span id="drive-speed">0 km/h</span></div>
+</aside>
 <div id="reticle" hidden></div>
 <div id="touch" hidden aria-label="Movement controls">
   <button data-key="KeyW" aria-label="Forward">↑</button>
   <button data-key="KeyA" aria-label="Step left">←</button>
   <button data-key="KeyS" aria-label="Backward">↓</button>
   <button data-key="KeyD" aria-label="Step right">→</button>
+  <button id="touch-brake" data-key="Space" hidden>Brake</button>
 </div>
 <div id="touch-flight" hidden aria-label="Altitude controls">
   <button data-key="KeyE">Ascend</button>
@@ -87,7 +92,9 @@
       <option value="none">None</option>
     </select>
   </label>
+    <button id="sound" type="button" aria-label="Game sound" aria-pressed="true">Sound on</button>
     <button id="toggle-flight" type="button">Fly</button>
+    <button id="drive-car" type="button">Drive car</button>
     <button id="board-boat" type="button">Boat ride</button>
     <button id="overview" type="button">Bridge overview</button>
   </div>
@@ -106,7 +113,7 @@
   if (location.protocol === 'file:') {
     showStartupError('Open the game through a local web server. See the README for the launch command.');
   } else {
-    import('./walk.js?v=narrow-stair-access').catch(error => {
+    import('./walk.js?v=scene-refinement').catch(error => {
       console.error(error);
       const detail = error instanceof Error ? error.message : 'A required game file failed to load.';
       showStartupError(`The 3D scene could not load. ${detail}`);
