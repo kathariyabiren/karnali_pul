@@ -55,10 +55,11 @@ const lighting={
     cloudLight:[1,.72,.57], haloFalloff:10, waterLight:.72, glint:[.92,.55,.30]
   },
   afternoon:{
-    direction:[-.64,.49,.59], sun:[0xffdfb4,2.55], ambient:[0xc5dcf6,0x82755c,1.36],
+    direction:[-.64,.49,.59], sun:[0xffe7c7,2.80], ambient:[0xd1e4f8,0x92836b,1.73],
+    exposure:1.10,
     fog:[0xa9bcc9,.00037], horizonTint:[.57,.70,.81], zenithTint:[.075,.248,.53],
     glowTint:[.24,.13,.055], diskTint:[.98,.79,.54], cloudTint:[1,1,1],
-    cloudLight:[.94,.93,.88], haloFalloff:14, waterLight:1, glint:[.87,.68,.43]
+    cloudLight:[.94,.93,.88], haloFalloff:14, waterLight:1.08, glint:[.87,.68,.43]
   },
   sunset:{
     direction:[-.75,.095,.66], sun:[0xff9a67,1.78], ambient:[0x9bace4,0x87635f,.79],
@@ -79,6 +80,7 @@ const waterHaze={value:new T.Color()};
 
 function applyLighting(time){
   const preset=lighting[time];
+  renderer.toneMappingExposure=preset.exposure??1;
   sunDirection.fromArray(preset.direction).normalize();
   sun.color.setHex(preset.sun[0]);
   sun.intensity=preset.sun[1];
