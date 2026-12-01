@@ -443,22 +443,18 @@ export function createBazarActivity({scene,roadPose,trafficRoute,bridgeLength,bo
   const group=new T.Group();
   group.name='Chisapani Bazar activity';
   scene.add(group);
-  const vehicles=[
-    ['bus',0x38756a,1,.12],['motorcycle',0x9b3730,1,.45],['car',0xb8b8ad,1,.78],
-    ['truck',0x7e884e,-1,.18],['car',0x4a6c8a,-1,.53],['motorcycle',0x4c6686,-1,.86]
-  ].map(([type,color,direction,offset])=>({type,color,direction,offset}));
   // Motorcycles use the wider streets. Bicycles can also use the narrower tracks.
-  const streetTraffic=[
-    {street:0,start:18,end:460,motorcycle:true,offset:.09,color:0x8b3934},
-    {street:0,start:18,end:460,motorcycle:true,offset:.62,color:0x465b78},
-    {street:7,start:18,end:327,motorcycle:true,offset:.41,color:0x3c695f},
-    {street:0,start:24,end:391,offset:.29,color:0x3f6685},
-    {street:1,start:16,end:318,offset:.80,color:0xb56843},
-    {street:5,start:12,end:240,offset:.56,color:0x55795a},
-    {street:7,start:20,end:323,offset:.11,color:0x965052},
-    {street:8,start:12,end:251,offset:.71,color:0x699296},
-    {street:10,start:12,end:129,offset:.38,color:0x9c753e}
-  ].map((route,index)=>({...route,index}));
+  const streetRoutes=[
+    {street:0,start:18,end:460,motorcycle:true,offset:.09},
+    {street:0,start:18,end:460,motorcycle:true,offset:.62},
+    {street:7,start:18,end:327,motorcycle:true},
+    {street:0,start:24,end:391},
+    {street:1,start:16,end:318},
+    {street:5,start:12,end:240},
+    {street:7,start:20,end:323},
+    {street:8,start:12,end:251},
+    {street:10,start:12,end:129}
+  ];
   // Stations follow the mapped highway, residential lanes, and hillside tracks.
   const footRoutes=[
     {street:-1,start:46,end:420,lateral:4.15,count:14},
@@ -482,41 +478,142 @@ export function createBazarActivity({scene,roadPose,trafficRoute,bridgeLength,bo
       end:Math.min(bridgeLength-6,(section+1)*sectionLength-2),lateral:4.15,count:4,
       section});
   }
-  const walkers=[];
-  for(const route of footRoutes){
-    for(let n=0;n<route.count;n++){
-      const index=walkers.length;
-      const onBridge=route.street===null;
-      const woman=onBridge?(Math.floor(n/2)+route.section)%2===0:(n+route.street+1)%2===0;
-      const topi=!woman&&(onBridge
-        ? route.section%2===0&&n===(route.section%4===0?3:2)
-        : index%13===3);
-      let outfit=null;
-      if(woman){
-        if(onBridge&&route.section%2===0&&n===0) outfit=route.section%4===0?'sari':'guniyu choli';
-        if(!onBridge&&index%9===2) outfit=index%2===0?'sari':'guniyu choli';
-      }else if((onBridge&&topi)||(!onBridge&&index%17===2)){
-        outfit='daura suruwal';
-      }
-      const cycle=onBridge?[.10,.38,.65,.93][n]:(n+.32)/route.count;
-      walkers.push({route,index,woman,topi,outfit,carryBag:index%8===1,side:n%2?1:-1,
-        offset:cycle*(route.end-route.start)*2,pose:null,direction:1});
-    }
-  }
+  let vehicles=[],streetTraffic=[],walkers=[],vendors=[],boats=[];
+  let sessionSeed=Math.floor(Math.random()*2**32),sessionStart=0;
   const livestock=meadowCows.map((pose,index)=>({pose,index,cow:null}));
-  const boats=boatTrips.map((trip,index)=>({...trip,index,model:null,riders:[]}));
+  const boatActors=boatTrips.map((trip,index)=>({...trip,index,model:null,riders:[]}));
+  const extraBoats=new Map();
   const boatPoint=new T.Vector2();
   const boatTangent=new T.Vector2();
   const boatPose={x:0,y:0,z:0};
-  const vendors=stalls.slice(0,14).map((pose,index)=>({
-    pose,index:index+2,woman:index%2===0,topi:index===1||index===9,
-    outfit:index===0||index===8?'sari':index===2?'guniyu choli':index===1||index===5?'daura suruwal':null
-  }));
+  const wakeCandidates=[];
+  const vehicleColors=[0x38756a,0x9b3730,0xb8b8ad,0x7e884e,0x4a6c8a,0xc0a373,0x806051];
   const frustum=new T.Frustum();
   const viewProjection=new T.Matrix4();
   // Include a buffer beyond the viewport so actors can enter without spawning at its edge.
   const activationArea=new T.Sphere(new T.Vector3(),24);
   let nextWalkSample=-Infinity;
+
+  function populate(density){
+    group.clear();
+    group.visible=density!=='none';
+    vehicles=[];streetTraffic=[];walkers=[];vendors=[];boats=[];
+    nextWalkSample=-Infinity;
+    if(!group.visible) return;
+
+    const crowded=density==='crowded';
+    let seed=sessionSeed^0x6248c4a3;
+    const random=()=>((seed=(Math.imul(seed,1664525)+1013904223)>>>0)/2**32);
+    const integer=(min,max)=>min+Math.floor(random()*(max-min+1));
+    const pick=items=>items[integer(0,items.length-1)];
+    function shuffled(items){
+      const result=[...items];
+      for(let i=result.length-1;i>0;i--){
+        const j=integer(0,i);
+        [result[i],result[j]]=[result[j],result[i]];
+      }
+      return result;
+    }
+    function person(){
+      const index=integer(0,239);
+      const woman=random()<.49;
+      const topi=!woman&&random()<.17;
+      let outfit=null;
+      if(woman&&random()<.22) outfit=random()<.55?'sari':'guniyu choli';
+      if(!woman&&(topi?random()<.65:random()<.08)) outfit='daura suruwal';
+      return {index,woman,topi,outfit};
+    }
+
+    for(const direction of [1,-1]){
+      const count=integer(3,5);
+      const start=random();
+      for(let i=0;i<count;i++){
+        const type=pick(['car','car','motorcycle','bus','truck']);
+        vehicles.push({type,color:pick(vehicleColors),direction,offset:(start+(i+random()*.24)/count)%1});
+      }
+    }
+    const motorcycles=shuffled(streetRoutes.filter(route=>route.motorcycle)).slice(0,integer(2,3));
+    const bicycles=shuffled(streetRoutes.filter(route=>!route.motorcycle)).slice(0,integer(4,6));
+    streetTraffic=[...motorcycles,...bicycles].map(route=>({...route,index:integer(0,119),
+      color:pick(vehicleColors),offset:((route.offset??random())+(random()-.5)*.17+1)%1}));
+
+    for(const route of footRoutes){
+      const onBridge=route.street===null;
+      const count=onBridge?integer(3,5):
+        integer(Math.ceil(route.count*.72),Math.ceil(route.count*1.18));
+      const firstSide=pick([-1,1]);
+      for(let n=0;n<count;n++){
+        const cycle=(n+.12+random()*.68)/count;
+        walkers.push({route,...person(),carryBag:random()<.14,side:n%2?-firstSide:firstSide,
+          offset:cycle*(route.end-route.start)*2,pace:.85+random()*.42,pose:null,direction:1});
+      }
+    }
+    const orderedStalls=shuffled(stalls);
+    const vendorCount=integer(9,14);
+    vendors=orderedStalls.slice(0,vendorCount).map(pose=>({pose,...person()}));
+    const south=shuffled(boatActors.filter(boat=>boat.path.aY>70));
+    const rest=shuffled(boatActors.filter(boat=>boat.path.aY<=70));
+    const selected=[...south.slice(0,1),...rest.slice(0,1)];
+    const limit=integer(4,6);
+    boats=[...selected,...shuffled([...south.slice(1),...rest.slice(1)])].slice(0,limit)
+      .map(boat=>Object.assign(boat,{offsetPhase:(boat.phase+(random()-.5)*.12+1)%1}));
+
+    if(!crowded) return;
+
+    // Fill the gaps between the original departures before adding more actors.
+    for(const direction of [1,-1]){
+      const lane=vehicles.filter(vehicle=>vehicle.direction===direction).sort((a,b)=>a.offset-b.offset);
+      lane.forEach((vehicle,index)=>{
+        const next=index===lane.length-1?lane[0].offset+1:lane[index+1].offset;
+        for(const fraction of [1/3,2/3]){
+          vehicles.push({type:pick(['car','car','motorcycle','bus','truck']),color:pick(vehicleColors),
+            direction,offset:(T.MathUtils.lerp(vehicle.offset,next,fraction))%1});
+        }
+      });
+    }
+    const streetLoops=new Map();
+    for(const route of streetTraffic){
+      const key=[route.street,route.start,route.end,Boolean(route.motorcycle)].join(',');
+      if(!streetLoops.has(key)) streetLoops.set(key,[]);
+      streetLoops.get(key).push(route);
+    }
+    streetTraffic=[...streetLoops.values()].flatMap(routes=>Array.from({length:routes.length*3},(_,index)=>({
+      ...routes[0],index:integer(0,119),color:pick(vehicleColors),offset:(routes[0].offset+index/(routes.length*3))%1
+    })));
+    const footLoops=new Map();
+    for(const walker of walkers){
+      if(!footLoops.has(walker.route)) footLoops.set(walker.route,[]);
+      footLoops.get(walker.route).push(walker);
+    }
+    walkers=[...footLoops.values()].flatMap(group=>{
+      const {route,side}=group[0];
+      const loop=(route.end-route.start)*2;
+      const count=group.length*3;
+      return Array.from({length:count},(_,index)=>({
+        route,...person(),carryBag:random()<.14,side:index%2?-side:side,
+        offset:loop*(index+.14+random()*.62)/count,pace:.85+random()*.42,pose:null,direction:1
+      }));
+    });
+    for(const pose of orderedStalls.slice(vendorCount,vendorCount*3)) vendors.push({pose,...person()});
+    const boatLoops=new Map();
+    for(const boat of boats){
+      if(!boatLoops.has(boat.path)) boatLoops.set(boat.path,[]);
+      boatLoops.get(boat.path).push(boat);
+    }
+    boats=[...boatLoops.values()].flatMap(route=>{
+      const {path,offsetPhase}=route[0];
+      if(!extraBoats.has(path)) extraBoats.set(path,[]);
+      const extras=extraBoats.get(path);
+      const count=route.length*3;
+      return Array.from({length:count},(_,index)=>{
+        const extraIndex=index-route.length;
+        const boat=extraIndex<0?route[index]:
+          (extras[extraIndex]??={...route[0],index:boatActors.length+route[0].index*6+extraIndex,model:null,riders:[]});
+        boat.offsetPhase=(offsetPhase+index/count)%1;
+        return boat;
+      });
+    });
+  }
 
   function inView(pose,camera){
     if(!pose) return false;
@@ -542,9 +639,9 @@ export function createBazarActivity({scene,roadPose,trafficRoute,bridgeLength,bo
 
   const wrap=T.MathUtils.euclideanModulo;
   function sampleWalker(walker,seconds){
-    const {route,side,index,offset}=walker;
+    const {route,side,pace,offset}=walker;
     const length=route.end-route.start;
-    const phase=wrap(seconds*(.92+(index%3)*.14)+offset,length*2);
+    const phase=wrap(seconds*pace+offset,length*2);
     walker.direction=phase<length?1:-1;
     const station=route.start+(walker.direction>0?phase:length*2-phase);
     if(route.street===null){
@@ -566,14 +663,18 @@ export function createBazarActivity({scene,roadPose,trafficRoute,bridgeLength,bo
     return true;
   }
   const routeLength=trafficRoute.end-trafficRoute.start;
+  populate('sparse');
   return {
-    setVisible(visible){
-      group.visible=visible;
-      if(visible) nextWalkSample=-Infinity;
+    startSession(density,seconds){
+      sessionSeed=Math.floor(Math.random()*2**32);
+      sessionStart=seconds;
+      populate(density);
     },
+    setDensity:populate,
     update(seconds,camera){
       if(!group.visible) return 0;
-      let wakeCount=0;
+      seconds-=sessionStart;
+      wakeCandidates.length=0;
       camera.updateMatrixWorld();
       viewProjection.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse);
       frustum.setFromProjectionMatrix(viewProjection);
@@ -623,7 +724,7 @@ export function createBazarActivity({scene,roadPose,trafficRoute,bridgeLength,bo
         head.rotation.y=.10*Math.sin(seconds*.76+animal.index);
       }
       for(const boat of boats){
-        const phase=wrap(boat.phase+seconds*boat.speed/boat.length,1);
+        const phase=wrap(boat.offsetPhase+seconds*boat.speed/boat.length,1);
         boat.path.getPointAt(phase,boatPoint);
         boatPose.x=boatPoint.x;
         boatPose.z=boatPoint.y;
@@ -640,12 +741,12 @@ export function createBazarActivity({scene,roadPose,trafficRoute,bridgeLength,bo
         }
         if(boat.model.parent!==group) group.add(boat.model);
         boat.path.getTangentAt(phase,boatTangent);
-        if(wakeCount<boatWakes.length){
-          const stern=boat.raft?1.7:2.7;
-          boatWakes[wakeCount].set(boatPose.x-boatTangent.x*stern,
-            boatPose.z-boatTangent.y*stern,-boatTangent.x,-boatTangent.y);
-          boatWakeStrengths[wakeCount++]=boat.raft?.80:1.32;
-        }
+        const stern=boat.raft?1.7:2.7;
+        boat.wake??=new T.Vector4();
+        boat.wake.set(boatPose.x-boatTangent.x*stern,boatPose.z-boatTangent.y*stern,
+          -boatTangent.x,-boatTangent.y);
+        boat.wakeDistance=(boatPose.x-camera.position.x)**2+(boatPose.z-camera.position.z)**2;
+        wakeCandidates.push(boat);
         boat.model.position.set(boatPose.x,boatPose.y+Math.sin(seconds*2+boat.index)*.035,boatPose.z);
         boat.model.rotation.set(Math.sin(seconds*1.4+boat.index)*.018,
           Math.atan2(-boatTangent.x,-boatTangent.y),Math.sin(seconds*1.6+boat.index)*.025,'YXZ');
@@ -681,6 +782,12 @@ export function createBazarActivity({scene,roadPose,trafficRoute,bridgeLength,bo
         const gesture=Math.sin(seconds*1.9+(vendor.index-2)*1.7)*.11;
         person.limbs[0].arm.rotation.x=-.42+gesture;
         person.limbs[1].arm.rotation.x=-.18-gesture;
+      }
+      wakeCandidates.sort((a,b)=>a.wakeDistance-b.wakeDistance);
+      const wakeCount=Math.min(boatWakes.length,wakeCandidates.length);
+      for(let i=0;i<wakeCount;i++){
+        boatWakes[i].copy(wakeCandidates[i].wake);
+        boatWakeStrengths[i]=wakeCandidates[i].raft?.80:1.32;
       }
       return wakeCount;
     }

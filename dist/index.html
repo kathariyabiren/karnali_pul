@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="description" content="Walk across or fly over Nepal’s Karnali Bridge in Chisapani.">
 <title>Karnali Bridge Walk</title>
-<link rel="stylesheet" href="./style.css?v=time-of-day">
+<link rel="stylesheet" href="./style.css?v=crowd-density">
 </head>
 <body>
 <div id="world" aria-label="Interactive three-dimensional view of Karnali Bridge"></div>
@@ -27,6 +27,13 @@
     <button id="start-flight" type="button" hidden>Start flying</button>
     <button id="start-boat" type="button" hidden>Boat ride</button>
   </div>
+  <label class="density-picker" for="intro-density">Crowd and traffic
+    <select id="intro-density" data-density>
+      <option value="crowded">Crowded</option>
+      <option value="sparse" selected>Sparse</option>
+      <option value="none">None</option>
+    </select>
+  </label>
   <a class="drawing-link" href="./compare.html">Compare with the drawings</a>
 </main>
 <aside id="route" aria-label="Bridge viewpoints" hidden>
@@ -69,7 +76,13 @@
 <footer>
   <span id="controls" hidden><kbd>W A S D</kbd> Move <span class="divider">/</span> Drag to look <span class="divider">/</span> <kbd>Shift</kbd> Run</span>
   <div id="mode-actions" hidden>
-    <button id="bazar-activity" type="button" aria-label="Scene activity" aria-pressed="true">Scene: Alive</button>
+    <label class="density-picker" for="scene-density">Crowd and traffic
+    <select id="scene-density" data-density>
+      <option value="crowded">Crowded</option>
+      <option value="sparse" selected>Sparse</option>
+      <option value="none">None</option>
+    </select>
+  </label>
     <button id="toggle-flight" type="button">Fly</button>
     <button id="board-boat" type="button">Boat ride</button>
     <button id="overview" type="button">Bridge overview</button>
@@ -89,7 +102,7 @@
   if (location.protocol === 'file:') {
     showStartupError('Open the game through a local web server. See the README for the launch command.');
   } else {
-    import('./walk.js?v=motorboat-wake').catch(error => {
+    import('./walk.js?v=triple-crowds').catch(error => {
       console.error(error);
       const detail = error instanceof Error ? error.message : 'A required game file failed to load.';
       showStartupError(`The 3D scene could not load. ${detail}`);

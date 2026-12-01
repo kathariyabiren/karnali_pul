@@ -5,7 +5,7 @@ import {addVegetation} from './vegetation.js?v=simple-bazar-trees';
 import {createBoat,raftLength,raftWidth} from './boat.js?v=blue-rd365xl';
 import {createBoat as createMotorboat} from './motorboat.js';
 import {addPavementDetail,buildApproaches,setPavementUV} from './approaches.js?v=bridge-traffic';
-import {createBazarActivity} from './bazar-activity.js?v=motorboat-wake';
+import {createBazarActivity} from './bazar-activity.js?v=triple-crowds';
 import {buildChisapani} from './town.js?v=civic-map-data';
 import {createIrrigationIntake} from './irrigation.js';
 
@@ -1025,7 +1025,7 @@ async function runWalkthrough(){
   }
   const activity=createBazarActivity({scene,roadPose:highways.roadPose,trafficRoute:highways.trafficRoute,
     bridgeLength:xEnd-xStart,boatTrips,boatWakes,boatWakeStrengths,meadowCows,townContains,
-    stalls:stalls.sort((a,b)=>Math.hypot(a.x+455,a.z)-Math.hypot(b.x+455,b.z))});
+    stalls});
 
   function sail(dt,throttle,steering,boost){
     const desiredSpeed=throttle*(throttle<0?3.6:boost?craft.boost:craft.forward);
@@ -1086,6 +1086,7 @@ async function runWalkthrough(){
   const flightPosition=new T.Vector3();
   const walkView={yaw:0,pitch:0};
   let mode='intro', drag=null, yaw=0, pitch=0, elapsed=0;
+  let density=$('#intro-density').value;
   camera.rotation.order='YXZ';
   function walkingHeight(x,z){
     if(x>=xStart&&x<=xEnd&&Math.abs(z)<=4.42) return deckSurface(x,z);
@@ -1123,6 +1124,7 @@ async function runWalkthrough(){
     keys.clear();
   }
   function setMode(next){
+    if(mode==='intro'&&next!=='intro') activity.startSession(density,elapsed);
     if(mode==='walk'){
       walkView.yaw=yaw;
       walkView.pitch=pitch;
@@ -1207,15 +1209,15 @@ async function runWalkthrough(){
     keys.clear();
     canvas.focus({preventScroll:true});
   });
-  const activityButton=$('#bazar-activity');
-  let alive=true;
-  activityButton.addEventListener('click',()=>{
-    alive=!alive;
-    activity.setVisible(alive);
-    activityButton.setAttribute('aria-pressed',String(alive));
-    activityButton.textContent=alive?'Scene: Alive':'Scene: Static';
-    canvas.focus({preventScroll:true});
-  });
+  const densitySelects=document.querySelectorAll('[data-density]');
+  for(const select of densitySelects){
+    select.value=density;
+    select.addEventListener('change',()=>{
+      density=select.value;
+      for(const control of densitySelects) control.value=density;
+      activity.setDensity(density);
+    });
+  }
   $('#start-boat').addEventListener('click',()=>{jump(0);setMode('boat');});
   $('#board-boat').addEventListener('click',()=>setMode('boat'));
   $('#overview').addEventListener('click',()=>setMode('intro'));
