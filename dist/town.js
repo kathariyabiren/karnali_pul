@@ -1,5 +1,5 @@
 import * as T from 'three';
-import {addStorefrontSigns,matchBazarBuildings} from './storefront-signs.js';
+import {addStorefrontSigns,matchBazarBuildings} from './storefront-signs.js?v=civic-map-data';
 
 const wallColors=[0xbca483,0xded8c5,0xa17457,0xb8c8c8,0xd2b789,0x85aaa1,0xc29284];
 const roofs=[0x8e989d,0x658688,0x926551,0x677076,0xaaa9a0,0x638899];
@@ -26,6 +26,7 @@ export async function buildChisapani({scene,footprints,heightAt,roadNear,random,
   const mappedBuildings=matchBazarBuildings(footprints);
   for(const original of footprints){
     const business=mappedBuildings.get(original);
+    const civic=business?.civic;
     const firstStorefront=storefronts.length;
     const footprint=original.filter(([x,z],index)=>index===0||
       x!==original[index-1][0]||z!==original[index-1][1]);
@@ -39,7 +40,8 @@ export async function buildChisapani({scene,footprints,heightAt,roadNear,random,
     const ground=footprint.map(([x,z])=>heightAt(x,z));
     const foundation=Math.min(...ground)-.25;
     const eaves=Math.max(heightAt(center.x,center.y),Math.max(...ground)-.45)+height;
-    const wall=wallColors[Math.floor(random()*wallColors.length)];
+    const baseWall=wallColors[Math.floor(random()*wallColors.length)];
+    const wall=civic==='police'?0xd6d9d2:civic==='hospital'?0xe1dfd0:baseWall;
     const roof=roofs[Math.floor(random()*roofs.length)];
     const roofHeight=area>32&&random()>.36?Math.min(1.58,.28+Math.sqrt(area)*.086):.07;
     const minX=Math.floor(Math.min(...points.map(p=>p.x))/cell);
@@ -77,6 +79,7 @@ export async function buildChisapani({scene,footprints,heightAt,roadNear,random,
         const length=a.distanceTo(b);
         if(length<3.4) continue;
         const mid=a.clone().lerp(b,.5), nearest=roadNear(mid.x,mid.y);
+        if(!nearest) continue;
         const normal=new T.Vector2(b.y-a.y,a.x-b.x).multiplyScalar(orientation/length);
         const facing=normal.dot(new T.Vector2(nearest.x-mid.x,nearest.z-mid.y));
         const exposure=facing>1?length*facing/Math.max(1,nearest.distance)**2:0;
@@ -138,6 +141,25 @@ export async function buildChisapani({scene,footprints,heightAt,roadNear,random,
       const shopRoad=shop?roadNear(mid.x,mid.y):null;
       const awningDepth=shopRoad?Math.min(1.55,shopRoad.distance-shopRoad.width-.45):0;
       const storefrontLevel=Math.min(buildingLevel,heightAt(mid.x,mid.y));
+      if(shop&&civic){
+        level=storefrontLevel;
+        const center=length/2;
+        const door=Math.min(length*.25,1.05);
+        const accent=civic==='police'?0x244775:0x367065;
+        const head=Math.min(2.69,eaves-level-.10);
+        block(center-door,center+door,.03,head,0,.145,accent);
+        panel(center-door+.12,center+door-.12,.13,head-.52,.156,0x37545a);
+        panel(center-.025,center+.025,.13,head-.52,.164,0xc4c9bc);
+        for(const side of [-1,1]){
+          const position=center+side*length*.33;
+          const pane=Math.min(.62,length*.10);
+          window(position-pane,position+pane,.76,1.90);
+        }
+        const [x,y,z]=point(center,head-.255,0);
+        storefronts.push({x,y,z,normal:outward,width:Math.min(length-.32,4.45),
+          depth:.163,rank:0,name:business.name,civic});
+        continue;
+      }
       const bays=Math.min(4,Math.max(1,Math.floor(length/(shop?3:3.5))));
       const bay=length/bays;
       for(let j=0;j<bays;j++){

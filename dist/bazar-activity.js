@@ -104,7 +104,30 @@ function addSariCloth(person,geometry,color){
   person.add(cloth);
 }
 
-function makePerson(index,{woman=false,helmet=false,detailed=false,topi=false,outfit=null}={}){
+const bagHandle=new T.TorusGeometry(1,.12,6,12);
+const bagFilm=[0xe7dfce,0x91ad8b,0xd39784].map(color=>new T.MeshStandardMaterial({
+  color,roughness:.52,opacity:.88,transparent:true,depthWrite:false
+}));
+function shoppingBag(index,arm,side){
+  const bag=new T.Group();
+  bag.name='Plastic shopping bag';
+  bag.position.set(side*.043,-.333,.018);
+  const film=bagFilm[index%bagFilm.length];
+  const body=new T.Mesh(roundedBox,film);
+  body.position.y=-.161;
+  body.scale.set(.19,.222,.132);
+  bag.add(body);
+  for(const z of [-.035,.037]){
+    const handle=new T.Mesh(bagHandle,film);
+    handle.position.set(0,-.034,z);
+    handle.scale.set(.048,.052,.011);
+    bag.add(handle);
+  }
+  arm.add(bag);
+  return bag;
+}
+
+function makePerson(index,{woman=false,helmet=false,detailed=false,topi=false,outfit=null,carryBag=false}={}){
   const person=new T.Group();
   const tops=[0x9b4b3b,0x536b85,0xcbb279,0x5b745e,0x9c6780,0xb3b5a9];
   const trousers=[0x414a51,0x48423c,0x344749,0x555059];
@@ -195,7 +218,8 @@ function makePerson(index,{woman=false,helmet=false,detailed=false,topi=false,ou
     if(outfit) piece(leg,skin,0,-.681,0,.086,.20,.098,clothing);
     else piece(leg,pants,0,-.37,0,.133,.74,.15,clothing);
     piece(leg,0x302d2a,0,-.78,.052,.142,.11,.24,clothing);
-    limbs.push({arm,leg,side});
+    const bag=carryBag&&side===(index%2?1:-1)?shoppingBag(index,arm,side):null;
+    limbs.push({arm,leg,side,bag});
   }
   return {model:person,limbs};
 }
@@ -456,7 +480,7 @@ export function createBazarActivity({scene,roadPose,trafficRoute,bridgeLength,bo
         if(!onBridge&&index%9===2) outfit=index%2===0?'sari':'guniyu choli';
       }
       const cycle=onBridge?[.10,.38,.65,.93][n]:(n+.32)/route.count;
-      walkers.push({route,index,woman,topi,outfit,side:n%2?1:-1,
+      walkers.push({route,index,woman,topi,outfit,carryBag:index%8===1,side:n%2?1:-1,
         offset:cycle*(route.end-route.start)*2,pose:null,direction:1});
     }
   }
@@ -494,7 +518,7 @@ export function createBazarActivity({scene,roadPose,trafficRoute,bridgeLength,bo
       return null;
     }
     return selectModel(actor,closeEnough(actor,actor.pose,camera,19),group,
-      detailed=>makePerson(actor.index,{woman:actor.woman,topi:actor.topi,outfit:actor.outfit,detailed}));
+      detailed=>makePerson(actor.index,{woman:actor.woman,topi:actor.topi,outfit:actor.outfit,carryBag:actor.carryBag,detailed}));
   }
 
   const wrap=T.MathUtils.euclideanModulo;
@@ -620,7 +644,8 @@ export function createBazarActivity({scene,roadPose,trafficRoute,bridgeLength,bo
         const swing=Math.sin(seconds*7.4+walker.index*1.3);
         for(const limb of person.limbs){
           limb.leg.rotation.x=limb.side*swing*(walker.outfit?.19:.35);
-          limb.arm.rotation.x=-limb.side*swing*.28;
+          limb.arm.rotation.x=-limb.side*swing*(limb.bag?.12:.28);
+          if(limb.bag) limb.bag.rotation.x=-limb.arm.rotation.x*.82;
         }
       }
       for(const vendor of vendors){

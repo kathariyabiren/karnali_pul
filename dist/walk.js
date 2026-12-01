@@ -4,8 +4,8 @@ import {addVegetation} from './vegetation.js?v=simple-bazar-trees';
 import {createBoat,raftLength,raftWidth} from './boat.js?v=blue-rd365xl';
 import {createBoat as createMotorboat} from './motorboat.js';
 import {addPavementDetail,buildApproaches,setPavementUV} from './approaches.js?v=bridge-traffic';
-import {createBazarActivity} from './bazar-activity.js?v=traditional-clothing';
-import {buildChisapani} from './town.js?v=storefront-signs';
+import {createBazarActivity} from './bazar-activity.js?v=bazar-bags-and-services';
+import {buildChisapani} from './town.js?v=civic-map-data';
 import {createIrrigationIntake} from './irrigation.js';
 
 const $ = selector => document.querySelector(selector);

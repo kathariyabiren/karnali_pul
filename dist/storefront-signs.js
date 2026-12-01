@@ -1,5 +1,5 @@
 import * as T from 'three';
-import {mappedBusinesses} from './map/bazar-businesses.js';
+import {civicBuildings,mappedBusinesses} from './map/bazar-businesses.js?v=civic-buildings';
 
 const prefixes=[
   ['Karnali','कर्णाली'],['Chisapani','चिसापानी'],['Seti','सेती'],['Sajha','साझा'],
@@ -38,7 +38,7 @@ const nepaliFont='700 42px "Noto Sans Devanagari", "Nirmala UI", sans-serif';
 
 export function matchBazarBuildings(footprints){
   const choices=[];
-  for(const [id,x,z,english,nepali] of mappedBusinesses){
+  for(const [id,x,z,english,nepali,civic] of [...mappedBusinesses,...civicBuildings]){
     const location=new T.Vector2(x,z);
     for(const footprint of footprints){
       if(footprint.length<3) continue;
@@ -50,7 +50,7 @@ export function matchBazarBuildings(footprints){
         const t=lengthSq?T.MathUtils.clamp(((x-ax)*dx+(z-az)*dz)/lengthSq,0,1):0;
         distance=Math.min(distance,Math.hypot(x-ax-t*dx,z-az-t*dz));
       }
-      if(inside||distance<=26) choices.push({id,location,footprint,name:[english,nepali],distance:inside?0:distance});
+      if(inside||distance<=26) choices.push({id,location,footprint,name:[english,nepali],civic,distance:inside?0:distance});
     }
   }
   const assigned=new Map(),used=new Set();
@@ -66,7 +66,8 @@ export async function addStorefrontSigns(scene,storefronts){
   if(!storefronts.length) return;
   // Give mapped businesses first choice, then spread the remaining boards across the bazar.
   const assigned=new Map(storefronts.filter(shop=>shop.name).map(shop=>[shop,shop.name]));
-  const capacity=Math.round(storefronts.length*.7);
+  const civicCount=storefronts.filter(shop=>shop.civic).length;
+  const capacity=Math.round((storefronts.length-civicCount)*.7)+civicCount;
   const fictional=storefronts.filter(shop=>!assigned.has(shop))
     .sort((a,b)=>a.rank-b.rank).slice(0,Math.max(0,capacity-assigned.size));
   for(const [index,shop] of fictional.entries()){
@@ -95,7 +96,8 @@ export async function addStorefrontSigns(scene,storefronts){
     const positions=[],uvs=[];
     for(const [index,[shop,[english,nepali]]] of batch.entries()){
       const x=(index%columns)*width,y=Math.floor(index/columns)*height;
-      const [background,lettering,border]=palettes[shop.rank%palettes.length];
+      const [background,lettering,border]=shop.civic==='police'?['#193c64','#fff9e6','#9db8cb']:
+        shop.civic==='hospital'?['#275c57','#fff9e6','#abd9c8']:palettes[shop.rank%palettes.length];
       ctx.fillStyle=background;
       ctx.fillRect(x,y,width,height);
       ctx.strokeStyle=border;

@@ -21,3 +21,10 @@ export const mappedBusinesses=[
   [9793134847,-528.97,345.55,"Panchakochi Restaurant","पञ्चकोशी रेस्टुरेन्ट"],
   [9793134849,-367.49,-124.08,"Siddhartha Resort Pvt.ltd","सिद्धार्थ रिसोर्ट प्रा. लि."],
 ];
+
+// The maternity facility uses its mapped POI. The police office uses an illustrative
+// roadside footprint because its exact building was not verified.
+export const civicBuildings=[
+  [9597497418,-360.16,-334.76,"Prashuti Griha · Maternity Hospital","प्रसूति गृह · मातृत्व अस्पताल","hospital"],
+  ["chisapani-police",-511.54,98.09,"Chisapani Area Police Office","इलाका प्रहरी कार्यालय चिसापानी","police"],
+];
