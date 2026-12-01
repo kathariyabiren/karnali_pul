@@ -7,7 +7,7 @@ import {createBoat as createMotorboat} from './motorboat.js';
 import {addPavementDetail,buildApproaches,setPavementUV} from './approaches.js?v=bridge-traffic';
 import {createBazarActivity} from './bazar-activity.js?v=triple-crowds';
 import {buildChisapani} from './town.js?v=civic-map-data';
-import {createIrrigationIntake} from './irrigation.js';
+import {createIrrigationIntake} from './irrigation.js?v=main-canal';
 
 const $ = selector => document.querySelector(selector);
 const scene = new T.Scene();
@@ -706,7 +706,9 @@ async function runWalkthrough(){
   addCloudShadows(terrain.material,sky.material.uniforms);
   terrain.receiveShadow=true;
   scene.add(terrain);
-  const irrigation=createIrrigationIntake({scene,terrain:terrain.material,groundHeight:meshHeight,riverLevel:waterLevel});
+  const irrigation=createIrrigationIntake({scene,terrain:terrain.material,groundHeight:meshHeight,
+    riverLevel:waterLevel,clock:sky.material.uniforms.time,
+    terrainUV:(x,z)=>[worldToU(x,z)/gridWidth,1-worldToV(x,z)/gridHeight]});
   highways.addRoadsideGround({heightAt:meshHeight,surface:terrain.material,
     setTerrainUV:(buffer,index,x,z)=>buffer.setXY(index,worldToU(x,z)/gridWidth,1-worldToV(x,z)/gridHeight)
   });
@@ -843,7 +845,14 @@ async function runWalkthrough(){
         float dist=length(cameraPosition-point);
         float footprint=max(length(dFdx(p)),length(dFdy(p)));
         float flowScale=intake?.35:1.;
-        vec2 slope=waterSlope(p,footprint,flowScale)*mix(.45,1.,flowScale);
+        // The side intake draws water across the river-facing gates, then
+        // the approach basin bends it toward the covered main-canal inlet.
+        float bend=smoothstep(97.,188.,p.y);
+        vec2 inletDirection=normalize(mix(vec2(-1.,.23),vec2(-.16,1.),bend));
+        vec2 flowPoint=intake?vec2(dot(p,vec2(inletDirection.y,-inletDirection.x)),
+          dot(p,inletDirection)):p;
+        vec2 slope=waterSlope(flowPoint,footprint,flowScale)*mix(.45,1.,flowScale);
+        if(intake) slope=vec2(inletDirection.y,-inletDirection.x)*slope.x+inletDirection*slope.y;
         vec3 view=normalize(cameraPosition-point);
         float trailGlint=0.;
         for(int i=0;i<=${boatWakes.length};i++){
@@ -1232,6 +1241,15 @@ async function runWalkthrough(){
     keys.clear();
     canvas.focus({preventScroll:true});
   }
+  $('#main-canal').addEventListener('click',()=>{
+    flightPosition.set(-308,111,347);
+    camera.position.copy(flightPosition);
+    camera.lookAt(-421,6,492);
+    yaw=camera.rotation.y;
+    pitch=camera.rotation.x;
+    keys.clear();
+    canvas.focus({preventScroll:true});
+  });
   $('#bazar-aerial').addEventListener('click',()=>{
     flightPosition.set(-167,158,225);
     camera.position.copy(flightPosition);
@@ -1355,7 +1373,7 @@ async function runWalkthrough(){
         const speed=boost?145:42;
         const step=dt*speed/Math.max(1,Math.hypot(dx,dz,vertical));
         flightPosition.x=clamp(flightPosition.x+dx*step,-1850,1850);
-        flightPosition.z=clamp(flightPosition.z+dz*step,-1850,1850);
+        flightPosition.z=clamp(flightPosition.z+dz*step,-1850,3000);
         const {x,z}=flightPosition;
         const u=originU+(x*axisEast-z*axisSouth)/pixelMeters;
         const v=originV+(x*axisSouth+z*axisEast)/pixelMeters;

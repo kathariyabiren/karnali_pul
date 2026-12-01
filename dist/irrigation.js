@@ -1,4 +1,5 @@
 import * as T from 'three';
+import {buildMainCanal,openCanalOutlines} from './main-canal.js?v=mapped-reaches';
 
 // OpenStreetMap ways 506335408–506335411 in bridge-local metres.
 const mouth=[-315.75,80.04], riverEnd=[-303.29,165.12];
@@ -11,27 +12,41 @@ const riverFace=[[-302.82,78.44],[-299.68,93.12],[-295.47,119.10],[-288,163.18]]
 const bankIntake=[mouth,...riverFace,riverEnd];
 const outline=[...northBank,...basinBack,...eastBank,...riverFace.slice().reverse()];
 
-function contains(x,z){
-  if(x< -399||x> -288||z<78||z>222) return false;
+function insideOutline(x,z,polygon){
   let inside=false;
-  for(let i=0,j=outline.length-1;i<outline.length;j=i++){
-    const [ax,az]=outline[i], [bx,bz]=outline[j];
+  for(let i=0,j=polygon.length-1;i<polygon.length;j=i++){
+    const [ax,az]=polygon[i], [bx,bz]=polygon[j];
     if((az>z)!==(bz>z)&&x<(bx-ax)*(z-az)/(bz-az)+ax) inside=!inside;
   }
   return inside;
 }
 
-const footprintShader=`bool inIntake(vec2 p){
-  if(p.x < -399.0 || p.x > -288.0 || p.y < 78.0 || p.y > 222.0) return false;
-  bool inside=false;
-  ${outline.map(([ax,az],i)=>{
-    const [bx,bz]=outline[(i+1)%outline.length];
-    if(az===bz) return '';
-    return `if ((${az.toFixed(2)}>p.y)!=(${bz.toFixed(2)}>p.y) &&
-      p.x<${ax.toFixed(2)}+(p.y-${az.toFixed(2)})*${((bx-ax)/(bz-az)).toFixed(7)}) inside=!inside;`;
-  }).join('\n')}
-  return inside;
-}`;
+function contains(x,z){
+  if(x< -1180||x> -288||z<78||z>3040) return false;
+  if(x>=-399&&z<=222&&(insideOutline(x,z,outline))){
+    return true;
+  }
+  return openCanalOutlines.some(reach=>insideOutline(x,z,reach));
+}
+
+function polygonShader(name,polygon){
+  const xs=polygon.map(p=>p[0]),zs=polygon.map(p=>p[1]);
+  const bounds=[Math.min(...xs),Math.max(...xs),Math.min(...zs),Math.max(...zs)].map(n=>n.toFixed(2));
+  return `bool ${name}(vec2 p){
+    if(p.x<${bounds[0]}||p.x>${bounds[1]}||p.y<${bounds[2]}||p.y>${bounds[3]}) return false;
+    bool inside=false;
+    ${polygon.map(([ax,az],i)=>{
+      const [bx,bz]=polygon[(i+1)%polygon.length];
+      if(az===bz) return '';
+      return `if ((${az.toFixed(2)}>p.y)!=(${bz.toFixed(2)}>p.y) &&
+        p.x<${ax.toFixed(2)}+(p.y-${az.toFixed(2)})*${((bx-ax)/(bz-az)).toFixed(7)}) inside=!inside;`;
+    }).join('\n')}
+    return inside;
+  }`;
+}
+const footprintShader=polygonShader('inIntake',outline);
+const canalShader=openCanalOutlines.map((points,index)=>polygonShader('inCanal'+index,points)).join('\n');
+const canalCuts=openCanalOutlines.map((_,index)=>'inCanal'+index+'(vIntakePosition)').join('||');
 
 // Cut the mapped footprint into the rendered terrain without lowering the
 // highway or whole DEM cells around the much narrower concrete headworks.
@@ -45,13 +60,14 @@ function cutTerrain(surface){
     shader.fragmentShader=shader.fragmentShader
       .replace('#include <common>',`#include <common>
         varying vec2 vIntakePosition;
-        ${footprintShader}`)
+        ${footprintShader}
+        ${canalShader}`)
       .replace('#include <clipping_planes_fragment>',
-        '#include <clipping_planes_fragment>\nif(inIntake(vIntakePosition)) discard;');
+        `#include <clipping_planes_fragment>\nif(inIntake(vIntakePosition)||${canalCuts}) discard;`);
   };
 }
 
-export function createIrrigationIntake({scene,terrain,groundHeight,riverLevel}){
+export function createIrrigationIntake({scene,terrain,groundHeight,riverLevel,clock,terrainUV}){
   cutTerrain(terrain);
   const group=new T.Group();
   group.name='Rani Jamara Kulariya | Chisapani intake';
@@ -102,8 +118,11 @@ export function createIrrigationIntake({scene,terrain,groundHeight,riverLevel}){
       for(let j=0;j<sections;j++){
         const start=lerp(a,b,j/sections),end=lerp(a,b,(j+1)/sections);
         const top=[start,end].map(p=>Math.max(level+2,groundHeight(...p)+.16));
-        panel(start,end,[level-2.3,level-2.3],top,concrete);
-        panel(start,end,[level-.33,level-.33],[level+.42,level+.42],wetConcrete);
+        const outlet=start[1]>218&&end[1]>218&&Math.min(start[0],end[0])>-384
+          &&Math.max(start[0],end[0])<-373;
+        const footing=outlet?level+.65:level-2.3;
+        panel(start,end,[footing,footing],top,concrete);
+        if(!outlet) panel(start,end,[level-.33,level-.33],[level+.42,level+.42],wetConcrete);
         beam(start,end,Math.min(...top)-.13,.52,.3,deck);
       }
     }
@@ -205,5 +224,7 @@ export function createIrrigationIntake({scene,terrain,groundHeight,riverLevel}){
     const cap=Math.max(deckY+.36,groundHeight(x,z)+.18);
     beam(a,b,(cap+level-2)/2,2.5,cap-level+2,concrete);
   }
+  buildMainCanal({group,level,groundHeight,concrete,wetConcrete,clock,
+    terrainMap:terrain.map,terrainUV});
   return {contains,footprintShader};
 }

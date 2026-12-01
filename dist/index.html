@@ -51,6 +51,7 @@
   <button id="top-view" type="button">Top view</button>
   <button id="bazar-aerial" type="button">Bazar aerial view</button>
   <button type="button" data-intake-view>Irrigation intake</button>
+  <button type="button" id="main-canal">Main canal</button>
 </aside>
 <aside id="boat-panel" aria-label="Boat status" hidden>
   <div class="route-title"><span>BOAT RIDE</span><span id="boat-speed"></span></div>
@@ -102,7 +103,7 @@
   if (location.protocol === 'file:') {
     showStartupError('Open the game through a local web server. See the README for the launch command.');
   } else {
-    import('./walk.js?v=mountain-surface').catch(error => {
+    import('./walk.js?v=mapped-irrigation').catch(error => {
       console.error(error);
       const detail = error instanceof Error ? error.message : 'A required game file failed to load.';
       showStartupError(`The 3D scene could not load. ${detail}`);
