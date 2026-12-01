@@ -1,6 +1,6 @@
 import * as T from 'three';
 import {monitorMobileQuality} from './mobile-quality.js';
-import {addCloudShadows,addTerrainDetail,cloudShadowSource,createSkyMaterial} from './landscape.js?v=time-of-day';
+import {addCloudShadows,addTerrainDetail,cloudShadowSource,createSkyMaterial} from './landscape.js?v=mountain-surface';
 import {addVegetation} from './vegetation.js?v=simple-bazar-trees';
 import {createBoat,raftLength,raftWidth} from './boat.js?v=blue-rd365xl';
 import {createBoat as createMotorboat} from './motorboat.js';

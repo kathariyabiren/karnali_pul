@@ -202,45 +202,67 @@ export function addTerrainDetail(surface){
       float green=(diffuseColor.g-diffuseColor.r)/colorScale;
       float cover=smoothstep(.025,.31,green)
         *smoothstep(.03,.29,(diffuseColor.g-diffuseColor.b)/colorScale);
-      float landVariation=valueNoise(land*.038)+valueNoise(rotateNoise(land)*.10)*.35;
+      vec2 brokenSlope=rotateNoise(land);
+      float clearings=smoothstep(.35,.68,valueNoise(brokenSlope*vec2(.025,.059))
+        +.14*(valueNoise(brokenSlope*.14)-.5));
+      float hillside=smoothstep(18.,110.,detailPosition.y);
+      cover*=1.-.38*clearings*hillside;
+      float landVariation=valueNoise(land*.038)+valueNoise(brokenSlope*.10)*.35;
 
-      // The coarse pattern reads as groups of trees from across the gorge.
-      // Smaller crowns separate as the camera approaches a slope.
-      float groves=valueNoise(rotateNoise(land)*.093);
-      float foliage=crownRelief(rotateNoise(land)*.24);
+      // Keep large forest patches tied to the satellite colours. The smaller
+      // crown clusters resolve into uneven canopy heights as the camera nears.
+      vec2 forestDomain=brokenSlope+vec2(landVariation*7.,clearings*4.);
+      float groves=valueNoise(forestDomain*.093);
+      float foliage=crownRelief(forestDomain*.24);
+      float canopyGroups=valueNoise(forestDomain*.158+vec2(4.8,9.2));
       float needles=valueNoise(land*.91);
-      float forestLight=.77+.33*groves+.17*landVariation
-        +(.55-foliage)*.11*crownFade+(needles-.5)*.15*fineFade;
+      float forestLight=.79+.30*groves+.14*landVariation
+        +(.55-foliage)*.16*crownFade+(needles-.5)*.11*fineFade
+        +(canopyGroups-.5)*hillside*.31;
 
-      float rock=smoothstep(.066,.32,terrainSlope)*(1.-cover*.91);
-      float faults=valueNoise(rotateNoise(land)*.039);
-      vec2 bedding=vec2(land.x*.079+land.y*.050,
-        detailPosition.y*.31+land.x*.046-land.y*.022+faults*1.25);
+      float steepness=smoothstep(.055,.29,terrainSlope);
+      float rock=steepness*(1.-cover*.92);
+      float faults=valueNoise(brokenSlope*.038);
+      float brokenRock=smoothstep(.28,.78,valueNoise(brokenSlope*vec2(.036,.084)));
+      rock=clamp(rock+clearings*hillside*smoothstep(.09,.28,terrainSlope)*.30,0.,1.);
+      // Tilt and shift the bedding through the rock so it follows elevation
+      // and breaks along faults. Vary layer spacing to avoid parallel stripes.
+      vec2 bedding=vec2(land.x*.070+land.y*.052,
+        detailPosition.y*.24+land.x*.045-land.y*.027+faults*2.2);
       float layers=valueNoise(bedding);
-      float exposedLayers=smoothstep(.29,.70,layers);
+      float ledges=smoothstep(.30,.71,layers*.72+valueNoise(bedding*vec2(1.46,2.2)+8.4)*.28);
+      float joints=1.-abs(2.*valueNoise(vec2(bedding.x*.73+bedding.y*.34,bedding.y*.69)-9.)-1.);
+      float crag=smoothstep(.31,.72,brokenRock*.70+joints*.30)*hillside;
       float chips=valueNoise(rotateNoise(land)*.47+detailPosition.y*.13);
       float grain=valueNoise(land*1.13);
       float scree=smoothstep(.31,.77,chips)*smoothstep(.20,.72,grain);
+      float loose=(1.-steepness)*smoothstep(.3,.72,brokenRock)*hillside;
       float bareLight=.83+.22*landVariation+(chips-.5)*.16*crownFade
-        +(scree-.23)*.18*fineFade;
-      bareLight+=rock*(exposedLayers-.50)*.32;
+        +(scree-.23)*(.18+loose*.14)*fineFade;
+      float weathering=mix(faults,brokenRock,.54);
+      bareLight+=rock*((ledges-.5)*(.35+crag*.29)-.16*crag*(1.-joints))
+        +clearings*hillside*.08+(weathering-.45)*hillside*.18;
 
-      // Heights are in metres. The broad terrain continues to come from the DEM.
-      float forestHeight=(foliage-.5)*(.22+groves*.16)*crownFade
-        +(needles-.5)*.07*fineFade;
-      float openHeight=(chips-.5)*.09*crownFade+(scree-.23)*.075*fineFade
-        +rock*(exposedLayers-.5)*.28*crownFade;
+      // These are surface normal details in metres. The elevation mesh still
+      // determines the larger hills, valleys, and silhouettes.
+      float forestHeight=(foliage-.5)*(.19+groves*.25)*crownFade
+        +(needles-.5)*.055*fineFade;
+      float openHeight=(chips-.5)*.10*crownFade+(scree-.23)*(.075+loose*.095)*fineFade
+        +rock*(ledges-.5)*(.24+.25*crag)*crownFade;
       float surfaceHeight=mix(openHeight,forestHeight,cover);
-      vec3 soilTint=mix(vec3(.90,.93,1.02),vec3(1.14,1.04,.88),layers);
-      vec3 forests=diffuseColor.rgb*forestLight*mix(vec3(.94,1.,.94),vec3(1.06,1.015,.92),groves);
-      vec3 openGround=diffuseColor.rgb*bareLight*mix(vec3(1.),soilTint,rock*.68);
+      vec3 rockTint=mix(vec3(.83,.91,1.05),vec3(1.17,1.045,.86),ledges);
+      vec3 weatheredTint=mix(vec3(.95,.98,1.035),vec3(1.08,1.03,.91),weathering);
+      rockTint*=mix(vec3(1.),weatheredTint,hillside);
+      vec3 canopyTint=mix(vec3(.91,.975,1.015),vec3(1.085,1.02,.88),groves);
+      vec3 forests=diffuseColor.rgb*forestLight*canopyTint;
+      vec3 openGround=diffuseColor.rgb*bareLight*mix(vec3(1.),rockTint,rock*.68);
       diffuseColor.rgb=mix(openGround,forests,cover);
     `).replace('#include <normal_fragment_maps>',`
       #include <normal_fragment_maps>
       normal=reliefNormal(-vViewPosition,normal,surfaceHeight);
     `).replace('#include <roughnessmap_fragment>',`
       #include <roughnessmap_fragment>
-      roughnessFactor*=mix(1.,.79,rock*(.45+.55*exposedLayers));
+      roughnessFactor*=mix(1.,.87,rock*(.45+.55*ledges));
     `);
   };
 }
