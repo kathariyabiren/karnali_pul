@@ -439,7 +439,7 @@ function selectModel(actor,detailed,group,build){
   return actor.variant;
 }
 
-export function createBazarActivity({scene,roadPose,trafficRoute,bridgeLength,boatTrips,meadowCows,stalls,townContains}){
+export function createBazarActivity({scene,roadPose,trafficRoute,bridgeLength,boatTrips,boatWakes=[],boatWakeStrengths=[],meadowCows,stalls,townContains}){
   const group=new T.Group();
   group.name='Chisapani Bazar activity';
   scene.add(group);
@@ -572,7 +572,8 @@ export function createBazarActivity({scene,roadPose,trafficRoute,bridgeLength,bo
       if(visible) nextWalkSample=-Infinity;
     },
     update(seconds,camera){
-      if(!group.visible) return;
+      if(!group.visible) return 0;
+      let wakeCount=0;
       camera.updateMatrixWorld();
       viewProjection.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse);
       frustum.setFromProjectionMatrix(viewProjection);
@@ -639,6 +640,12 @@ export function createBazarActivity({scene,roadPose,trafficRoute,bridgeLength,bo
         }
         if(boat.model.parent!==group) group.add(boat.model);
         boat.path.getTangentAt(phase,boatTangent);
+        if(wakeCount<boatWakes.length){
+          const stern=boat.raft?1.7:2.7;
+          boatWakes[wakeCount].set(boatPose.x-boatTangent.x*stern,
+            boatPose.z-boatTangent.y*stern,-boatTangent.x,-boatTangent.y);
+          boatWakeStrengths[wakeCount++]=boat.raft?.80:1.32;
+        }
         boat.model.position.set(boatPose.x,boatPose.y+Math.sin(seconds*2+boat.index)*.035,boatPose.z);
         boat.model.rotation.set(Math.sin(seconds*1.4+boat.index)*.018,
           Math.atan2(-boatTangent.x,-boatTangent.y),Math.sin(seconds*1.6+boat.index)*.025,'YXZ');
@@ -675,6 +682,7 @@ export function createBazarActivity({scene,roadPose,trafficRoute,bridgeLength,bo
         person.limbs[0].arm.rotation.x=-.42+gesture;
         person.limbs[1].arm.rotation.x=-.18-gesture;
       }
+      return wakeCount;
     }
   };
 }

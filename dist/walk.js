@@ -5,7 +5,7 @@ import {addVegetation} from './vegetation.js?v=simple-bazar-trees';
 import {createBoat,raftLength,raftWidth} from './boat.js?v=blue-rd365xl';
 import {createBoat as createMotorboat} from './motorboat.js';
 import {addPavementDetail,buildApproaches,setPavementUV} from './approaches.js?v=bridge-traffic';
-import {createBazarActivity} from './bazar-activity.js?v=daura-suruwal';
+import {createBazarActivity} from './bazar-activity.js?v=motorboat-wake';
 import {buildChisapani} from './town.js?v=civic-map-data';
 import {createIrrigationIntake} from './irrigation.js';
 
@@ -761,13 +761,15 @@ async function runWalkthrough(){
   const reflectionClip=riverPlane.clone();
   reflectionClip.constant-=.12;
   const reflectedOrigin=new T.Vector3(), reflectedForward=new T.Vector3(), reflectedUp=new T.Vector3();
+  const boatWakes=Array.from({length:6},()=>new T.Vector4());
+  const boatWakeStrengths=new Float32Array(boatWakes.length);
   const river=new T.Mesh(new T.PlaneGeometry(9600,11000,1,1),new T.ShaderMaterial({
     uniforms:{
       time:{value:0},cloudTime:sky.material.uniforms.time,sun:{value:sunDirection},channelMask:{value:waterMask},
       origin:{value:new T.Vector2(originU,originV)},invPixelMeters:{value:1/pixelMeters},
       axis:{value:new T.Vector2(axisEast,axisSouth)},
       reflectionMap:{value:reflectionTarget.texture},reflectionMatrix:{value:reflectionMatrix},
-      wake:{value:new T.Vector4()},wakeStrength:{value:0},waterLight,waterGlint,waterHaze
+      wake:{value:new T.Vector4()},wakeStrength:{value:0},boatWakes:{value:boatWakes},boatWakeStrengths:{value:boatWakeStrengths},boatWakeCount:{value:0},waterLight,waterGlint,waterHaze
     },
     vertexShader:`varying vec3 point;varying vec4 reflected;uniform mat4 reflectionMatrix;
       void main(){
@@ -780,6 +782,8 @@ async function runWalkthrough(){
       uniform sampler2D channelMask;uniform sampler2D reflectionMap;
       uniform vec2 origin;uniform float invPixelMeters;uniform vec2 axis;
       uniform vec4 wake;uniform float wakeStrength;
+      uniform vec4 boatWakes[${boatWakes.length}];
+      uniform float boatWakeStrengths[${boatWakes.length}];uniform int boatWakeCount;
       uniform float cloudTime,waterLight;
       uniform vec3 waterGlint,waterHaze;
       ${cloudShadowSource}
@@ -841,14 +845,40 @@ async function runWalkthrough(){
         float flowScale=intake?.35:1.;
         vec2 slope=waterSlope(p,footprint,flowScale)*mix(.45,1.,flowScale);
         vec3 view=normalize(cameraPosition-point);
-        vec2 behind=p-wake.xy;
-        float lengthwise=dot(behind,wake.zw);
-        float across=dot(behind,vec2(-wake.w,wake.z));
-        float crosswise=abs(across);
-        float tail=smoothstep(2.,4.,lengthwise)*(1.-smoothstep(9.,34.,lengthwise));
-        float wakeOffset=crosswise-lengthwise*.29-.86;
-        float arms=exp(-wakeOffset*wakeOffset*4.0)*tail*wakeStrength;
-        slope+=vec2(across,1.)*arms*.040*cos(wakeOffset*13.);
+        float trailGlint=0.;
+        for(int i=0;i<=${boatWakes.length};i++){
+          if(i>boatWakeCount) break;
+          vec4 trail=wake;
+          float intensity=wakeStrength;
+          if(i>0){
+            trail=boatWakes[i-1];
+            intensity=boatWakeStrengths[i-1];
+          }
+          if(intensity<.01) continue;
+          vec2 offset=p-trail.xy;
+          if(dot(offset,offset)>425.) continue;
+          float along=dot(offset,trail.zw);
+          if(along<0.||along>16.) continue;
+          vec2 side=vec2(-trail.w,trail.z);
+          float acrossTrail=dot(offset,side);
+          if(abs(acrossTrail)>2.6) continue;
+
+          // Break up the disturbance with the river's surface flow.
+          vec2 drifting=p-time*flowScale*vec2(-.25,.88);
+          float drift=noise(drifting*.32)-.5;
+          float center=drift*(.29+along*.033);
+          float lateral=acrossTrail-center;
+          float width=.63+along*.064;
+          float spread=exp(-lateral*lateral/(width*width));
+          float fade=smoothstep(0.,.58,along)*(1.-smoothstep(3.8,16.,along));
+          float breakup=noise(drifting*vec2(.79,1.18)+7.);
+          float patches=mix(.42,1.,smoothstep(.20,.73,breakup));
+          float wave=along*2.5+lateral*lateral*1.3+drift*2.3-time*1.1;
+          float detail=1.-smoothstep(.18,.66,footprint);
+          float strength=spread*fade*patches*intensity;
+          slope+=strength*detail*(trail.zw*sin(wave)*.043+side*(breakup-.5)*.036);
+          trailGlint=max(trailGlint,strength*(.58+.42*cos(wave)*detail));
+        }
         vec3 n=normalize(vec3(-slope.x,1.,.0027-slope.y));
         float viewNormal=clamp(dot(view,n),0.,1.);
         float fresnel=.021+.979*pow(1.-viewNormal,5.);
@@ -878,15 +908,7 @@ async function runWalkthrough(){
         float bankBreakup=noise(p*vec2(.25,.14)-vec2(-.065,.21)*time);
         float bankFoam=(1.-smoothstep(.53,.65,channel.g))*smoothstep(.68,.88,bankBreakup);
         color=mix(color,vec3(.57,.60,.52)*waterLight,bankFoam*.21);
-        if(wakeStrength>.01){
-          float churn=noise(vec2(lengthwise*1.55-time*1.35,across*2.19));
-          float propWash=(1.-smoothstep(.38,1.56+max(lengthwise,0.)*.03,crosswise))*tail;
-          float spray=exp(-9.61*(crosswise-.84)*(crosswise-.84))
-            *smoothstep(-3.4,-2.,lengthwise)*(1.-smoothstep(.15,2.35,lengthwise));
-          float foam=(arms*.61+propWash*.31*wakeStrength+spray*.31*wakeStrength)
-            *smoothstep(.26,.81,churn);
-          color=mix(color,vec3(.67,.73,.65)*waterLight,clamp(foam,0.,.74));
-        }
+        color+=vec3(.077,.105,.093)*waterLight*trailGlint*(1.-.28*shade);
         color=mix(color,waterHaze,1.-exp(-dist*dist*.00000024));
         gl_FragColor=vec4(color,1.);
         #include <tonemapping_fragment>
@@ -1002,7 +1024,7 @@ async function runWalkthrough(){
     }
   }
   const activity=createBazarActivity({scene,roadPose:highways.roadPose,trafficRoute:highways.trafficRoute,
-    bridgeLength:xEnd-xStart,boatTrips,meadowCows,townContains,
+    bridgeLength:xEnd-xStart,boatTrips,boatWakes,boatWakeStrengths,meadowCows,townContains,
     stalls:stalls.sort((a,b)=>Math.hypot(a.x+455,a.z)-Math.hypot(b.x+455,b.z))});
 
   function sail(dt,throttle,steering,boost){
@@ -1033,9 +1055,12 @@ async function runWalkthrough(){
     camera.position.x+=Math.sin(boatHeading)*craft.eyeBack;
     camera.position.z+=Math.cos(boatHeading)*craft.eyeBack;
     camera.rotation.set(pitch,boatHeading+yaw,0);
-    river.material.uniforms.wake.value.set(boatPosition.x,boatPosition.y,
-      Math.sin(boatHeading),Math.cos(boatHeading));
-    river.material.uniforms.wakeStrength.value=clamp(boatSpeed/9,0,1);
+    const backX=Math.sin(boatHeading),backZ=Math.cos(boatHeading);
+    const stern=craft.stern-.12;
+    river.material.uniforms.wake.value.set(
+      boatPosition.x+backX*stern,boatPosition.y+backZ*stern,backX,backZ);
+    const wakeScale=craft===boats.motorboat?1.65:1;
+    river.material.uniforms.wakeStrength.value=wakeScale*T.MathUtils.smoothstep(forwardSpeed,.10,3.4);
     const under=Math.abs(boatPosition.y)<7&&boatPosition.x>xStart&&boatPosition.x<xEnd;
     const status=under?'Under Karnali Bridge':boatPosition.y<0?'Upstream of the bridge':'Downstream of the bridge';
     $('#boat-route').textContent=clear?status:'Shallow water · turn or reverse';
@@ -1377,7 +1402,7 @@ async function runWalkthrough(){
     }
     sun.target.position.copy(shadowCenter);
     sun.position.copy(shadowCenter).addScaledVector(sunDirection,260);
-    activity.update(elapsed,camera);
+    river.material.uniforms.boatWakeCount.value=activity.update(elapsed,camera);
     updateVegetation(camera.position);
     renderReflection();
     sky.position.copy(camera.position);
