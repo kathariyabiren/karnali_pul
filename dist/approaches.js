@@ -125,7 +125,7 @@ function makePath(points,{sampleHeight,joinHeight,width,area,kind,bridges=[],wat
   });
 }
 
-function addRibbon(paths,surface,scene,inner,outer,lift=0){
+function addRibbon(paths,surface,scene,inner,outer,lift=0,clipTriangles){
   const vertices=[],indices=[];
   for(const path of paths){
     const offset=vertices.length;
@@ -141,13 +141,14 @@ function addRibbon(paths,surface,scene,inner,outer,lift=0){
     }
   }
   const geometry=new T.BufferGeometry();
+  const visible=clipTriangles?clipTriangles(vertices,indices):indices;
   geometry.setAttribute('position',new T.Float32BufferAttribute(vertices,3));
   const uv=new T.Float32BufferAttribute(new Float32Array(vertices.length*2/3),2);
   for(let index=0;index<vertices.length/3;index++){
     setPavementUV(uv,index,vertices[index*3],vertices[index*3+2]);
   }
   geometry.setAttribute('uv',uv);
-  geometry.setIndex(indices);
+  geometry.setIndex(visible);
   geometry.computeVertexNormals();
   const mesh=new T.Mesh(geometry,surface);
   mesh.receiveShadow=true;
@@ -463,17 +464,55 @@ export async function buildApproaches({data,network,scene,start,end,grade,deckSu
   paved.polygonOffset=true;
   paved.polygonOffsetFactor=-1;
   paved.polygonOffsetUnits=-1;
+  // Give every part of the flat market merge a single asphalt face.
+  // The two aprons take priority, then the adjoining road triangles.
+  const marketCoverage=[];
+  function claimMarketPavement(polygon){
+    let pieces=[polygon];
+    for(const outline of marketCoverage){
+      pieces=pieces.flatMap(piece=>subtractOutline(piece,outline));
+    }
+    const footprint=convexOutline([...polygon]);
+    if(footprint.length>=3) marketCoverage.push(footprint);
+    return pieces;
+  }
+  function clipMarketTriangles(vertices,indices){
+    const visible=[];
+    for(let i=0;i<indices.length;i+=3){
+      const corners=[indices[i],indices[i+1],indices[i+2]];
+      if(!corners.some(index=>marketBlend(vertices[index*3],vertices[index*3+2])>.995&&
+        Math.abs(vertices[index*3+1]-marketGrade)<.015)){
+        visible.push(...corners);
+        continue;
+      }
+      const triangle=corners.map(index=>({x:vertices[index*3],y:vertices[index*3+1],z:vertices[index*3+2]}));
+      const pieces=claimMarketPavement(triangle);
+      if(pieces.length===1&&pieces[0]===triangle){
+        visible.push(...corners);
+        continue;
+      }
+      for(const piece of pieces){
+        const start=vertices.length/3;
+        for(const {x,y,z} of piece) vertices.push(x,y,z);
+        for(let j=1;j<piece.length-1;j++) visible.push(start,start+j,start+j+1);
+      }
+    }
+    return visible;
+  }
   for(const junction of junctions){
     if(!junction.apron||junction.terrainApron) continue;
-    const outline=junction.apron.map(({x,z})=>new T.Vector2(x,-z));
-    const geometry=new T.ShapeGeometry(new T.Shape(outline));
-    const position=geometry.attributes.position, uv=geometry.attributes.uv;
-    for(let i=0;i<position.count;i++) setPavementUV(uv,i,position.getX(i),-position.getY(i));
-    const apron=new T.Mesh(geometry,paved);
-    apron.rotation.x=-Math.PI/2;
-    apron.position.y=junction.y+(junction.marketApron?0:.018);
-    apron.receiveShadow=true;
-    scene.add(apron);
+    const pieces=junction.marketApron?claimMarketPavement(junction.apron):[junction.apron];
+    for(const piece of pieces){
+      const outline=piece.map(({x,z})=>new T.Vector2(x,-z));
+      const geometry=new T.ShapeGeometry(new T.Shape(outline));
+      const position=geometry.attributes.position, uv=geometry.attributes.uv;
+      for(let i=0;i<position.count;i++) setPavementUV(uv,i,position.getX(i),-position.getY(i));
+      const apron=new T.Mesh(geometry,paved);
+      apron.rotation.x=-Math.PI/2;
+      apron.position.y=junction.y+(junction.marketApron?0:.018);
+      apron.receiveShadow=true;
+      scene.add(apron);
+    }
   }
   const shoulder=new T.MeshStandardMaterial({color:0x84765b,map:roadTexture,roughness:1,side:T.DoubleSide});
   addPavementDetail(shoulder,true,true);
@@ -551,7 +590,7 @@ export async function buildApproaches({data,network,scene,start,end,grade,deckSu
   }
 
   for(const {paths,surface,inner,outer,lift} of roadBatches.values()){
-    addRibbon(paths,surface,scene,inner,outer,lift);
+    addRibbon(paths,surface,scene,inner,outer,lift,surface===paved&&marketGrade!==undefined?clipMarketTriangles:undefined);
   }
   if(bridgeFaces.length){
     const geometry=new T.BufferGeometry();
@@ -648,7 +687,7 @@ export async function buildApproaches({data,network,scene,start,end,grade,deckSu
   }
   for(const {apron,inBazar} of junctions) if(apron&&inBazar) register(apron);
 
-  function clipEmbankment(points,outline){
+  function subtractOutline(points,outline){
     if(outline.reduce((poly,a,i)=>clipEdge(poly,a,outline[(i+1)%outline.length],1),points).length<3) return [points];
     const pieces=[];
     for(let i=0;i<outline.length&&points.length>=3;i++){
@@ -665,7 +704,7 @@ export async function buildApproaches({data,network,scene,start,end,grade,deckSu
       for(const outline of pavement.get(key)??[]) overlaps.add(outline);
     }
     let pieces=[polygon];
-    for(const outline of overlaps) pieces=pieces.flatMap(poly=>clipEmbankment(poly,outline));
+    for(const outline of overlaps) pieces=pieces.flatMap(poly=>subtractOutline(poly,outline));
     return pieces;
   }
 
