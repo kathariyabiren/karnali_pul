@@ -3,11 +3,7 @@ import {noiseSource} from './landscape.js?v=aerial-and-steel';
 
 const cell=48;
 const clamp=T.MathUtils.clamp;
-const marketBend='Market bend junction';
 
-function nearMarketBend(point){
-  return Math.hypot(point.x+418,point.z+81)<18;
-}
 const bazarLabel='चिसापानी बजार';
 const bridgeLabel='कर्णाली पुल';
 const devanagari='700 88px "Noto Sans Devanagari"';
@@ -136,7 +132,7 @@ function addRibbon(paths,surface,scene,inner,outer,lift=0){
     for(const p of path){
       for(const side of [inner,outer]){
         const x=p.x+p.nx*side,z=p.z+p.nz*side;
-        vertices.push(x,p.y-.015*Math.min(Math.abs(side),p.width)+lift,z);
+        vertices.push(x,p.y-(p.crown??.015)*Math.min(Math.abs(side),p.width)+lift,z);
       }
       if(vertices.length>offset+6){
         const i=vertices.length/3-4;
@@ -273,13 +269,23 @@ export async function buildApproaches({data,network,scene,start,end,grade,deckSu
   });
   const junctions=[];
   const joins=paths.map(()=>[]);
+  // The connector is shorter than the two aprons it joins. Use the
+  // upstream road as the common grade for both aprons and their approaches.
+  const marketBend=sideStreets.find(path=>path[0].area==='Market bend junction');
+  const marketNodes=new Set(marketBend?[marketBend[0].node,marketBend.at(-1).node]:[]);
+  const marketGrade=marketBend&&[...marketNodes].flatMap(node=>mappedNodes.get(node))
+    .find(({point})=>point.marketFrontage)?.point.y;
+  const marketBlend=(x,z)=>marketGrade===undefined?0:
+    1-T.MathUtils.smoothstep(Math.hypot(x-marketBend[0].x,z-marketBend[0].z+4),18,30);
   for(const shared of mappedNodes.values()){
     if(new Set(shared.map(entry=>entry.pathIndex)).size<2) continue;
     const onHighway=shared[0].pathIndex<2;
     const first=shared[0].point;
     const marketMerge=shared.some(({point})=>point.marketLink&&point.frontage>0)&&first.marketFrontage;
     const upstreamMerge=first.marketFrontage&&shared.some(({point})=>point.bazarConnector);
-    const y=onHighway||marketMerge||upstreamMerge?first.y:shared.reduce((total,entry)=>total+entry.point.y,0)/shared.length;
+    const marketApron=marketNodes.has(first.node)&&marketGrade!==undefined;
+    const y=marketApron?marketGrade:
+      onHighway||marketMerge||upstreamMerge?first.y:shared.reduce((total,entry)=>total+entry.point.y,0)/shared.length;
     // Match the ribbon edges where two mapped ways continue as one road.
     if(!onHighway&&shared.length===2&&shared[0].point.width===shared[1].point.width){
       const ends=shared.map(({pathIndex,i})=>{
@@ -304,10 +310,12 @@ export async function buildApproaches({data,network,scene,start,end,grade,deckSu
     // would make its entrance look much wider than the lane itself.
     const needsApron=shared.some(({pathIndex,point})=>pathIndex>=2&&point.width>=2);
     const connector=shared.some(({point})=>point.bazarConnector);
-    const compact=!onHighway&&shared.some(({point})=>point.localReference||point.bazarConnector);
+    const inBazar=shared.some(({pathIndex})=>pathIndex>=2&&pathIndex<2+sideStreets.length);
+    const compact=!onHighway&&(inBazar||shared.some(({point})=>point.localReference||point.bazarConnector));
     const terrainApron=connector&&shared.every(({point})=>point.bazarConnector);
     const arms=shared.reduce((count,{pathIndex,i})=>count+Number(i>0)+Number(i<paths[pathIndex].length-1),0);
-    if((onHighway&&needsApron)||(compact&&(arms>=3||connector))){
+    const unequalWidths=shared.some(({point})=>point.width!==first.width);
+    if((onHighway&&needsApron)||(compact&&(arms>=3||connector||unequalWidths))){
       const corners=[];
       for(const {pathIndex,i} of shared){
         const path=paths[pathIndex],origin=path[i];
@@ -324,7 +332,7 @@ export async function buildApproaches({data,network,scene,start,end,grade,deckSu
       }
       apron=convexOutline(corners);
     }
-    junctions.push({x:first.x,z:first.z,y,onHighway,apron,compact,connector,terrainApron});
+    junctions.push({x:first.x,z:first.z,y,onHighway,apron,compact,connector,terrainApron,inBazar,marketApron});
     // Flatten through the apron ends, then give the narrower street room
     // to climb back to its own grade without a steep lip at the highway.
     for(const entry of shared) joins[entry.pathIndex].push({index:entry.i,y,onHighway,compact,marketMerge});
@@ -344,6 +352,13 @@ export async function buildApproaches({data,network,scene,start,end,grade,deckSu
         }
       }
       point.y=T.MathUtils.lerp(point.y,target,strongest);
+      if(marketGrade!==undefined&&(point.marketFrontage||point.marketLink||path===marketBend)){
+        // Both streets run close together beyond the corner itself. Keep
+        // their overlapping pavement at one grade, then blend uphill.
+        const weight=marketBlend(point.x,point.z);
+        point.y=T.MathUtils.lerp(point.y,marketGrade,weight);
+        point.crown=.015*(1-weight);
+      }
     }
   });
 
@@ -437,7 +452,9 @@ export async function buildApproaches({data,network,scene,start,end,grade,deckSu
     const {a,b}=entry;
     return {x:closest.x,z:closest.z,distance:Math.sqrt(bestSq),
       y:T.MathUtils.lerp(a.y,b.y,t),yaw:Math.atan2(-entry.dx,-entry.dz),width:a.width,area:a.area,bazarConnector:a.bazarConnector,localReference:a.localReference||a.bazarConnector,
-      surfaceY:a.bazarConnector&&connectorSurface?connectorSurface(x,z):null,
+      surfaceY:a.bazarConnector&&connectorSurface?connectorSurface(x,z):
+        a.crown!==undefined?T.MathUtils.lerp(a.y,b.y,t)-
+          T.MathUtils.lerp(a.crown,b.crown,t)*Math.min(Math.sqrt(bestSq),a.width):null,
       frontage:T.MathUtils.lerp(a.frontage,b.frontage,t),bridge:a.bridge&&b.bridge};
   }
 
@@ -454,7 +471,7 @@ export async function buildApproaches({data,network,scene,start,end,grade,deckSu
     for(let i=0;i<position.count;i++) setPavementUV(uv,i,position.getX(i),-position.getY(i));
     const apron=new T.Mesh(geometry,paved);
     apron.rotation.x=-Math.PI/2;
-    apron.position.y=junction.y+.018;
+    apron.position.y=junction.y+(junction.marketApron?0:.018);
     apron.receiveShadow=true;
     scene.add(apron);
   }
@@ -595,6 +612,63 @@ export async function buildApproaches({data,network,scene,start,end,grade,deckSu
   addBoard(west,12,bridgeSign);
   addBoard(east,12,bridgeSign);
 
+  // Use the actual pavement outlines to keep banks from covering streets
+  // as they converge. Bucket the outlines so distant terrain is skipped.
+  const pavement=new Map();
+  const bucketSize=24;
+  let minPavedX=Infinity,maxPavedX=-Infinity,minPavedZ=Infinity,maxPavedZ=-Infinity;
+  function* buckets(points){
+    const xs=points.map(p=>p.x),zs=points.map(p=>p.z);
+    for(let x=Math.floor(Math.min(...xs)/bucketSize);x<=Math.floor(Math.max(...xs)/bucketSize);x++){
+      for(let z=Math.floor(Math.min(...zs)/bucketSize);z<=Math.floor(Math.max(...zs)/bucketSize);z++){
+        yield x+','+z;
+      }
+    }
+  }
+  function register(outline){
+    if(outline.length<3) return;
+    for(const {x,z} of outline){
+      minPavedX=Math.min(minPavedX,x);
+      maxPavedX=Math.max(maxPavedX,x);
+      minPavedZ=Math.min(minPavedZ,z);
+      maxPavedZ=Math.max(maxPavedZ,z);
+    }
+    for(const key of buckets(outline)){
+      if(!pavement.has(key)) pavement.set(key,[]);
+      pavement.get(key).push(outline);
+    }
+  }
+  for(const path of sideStreets){
+    for(let i=1;i<path.length;i++){
+      const a=path[i-1],b=path[i];
+      if(a.bridge&&b.bridge) continue;
+      const edge=(p,side)=>({x:p.x+p.nx*p.width*side,z:p.z+p.nz*p.width*side});
+      register(convexOutline([edge(a,1),edge(a,-1),edge(b,1),edge(b,-1)]));
+    }
+  }
+  for(const {apron,inBazar} of junctions) if(apron&&inBazar) register(apron);
+
+  function clipEmbankment(points,outline){
+    if(outline.reduce((poly,a,i)=>clipEdge(poly,a,outline[(i+1)%outline.length],1),points).length<3) return [points];
+    const pieces=[];
+    for(let i=0;i<outline.length&&points.length>=3;i++){
+      const a=outline[i],b=outline[(i+1)%outline.length];
+      const outside=clipEdge(points,a,b,-1);
+      if(polygonArea(outside)>1e-6) pieces.push(outside);
+      points=clipEdge(points,a,b,1);
+    }
+    return pieces;
+  }
+  function outsidePavement(polygon){
+    const overlaps=new Set();
+    for(const key of buckets(polygon)){
+      for(const outline of pavement.get(key)??[]) overlaps.add(outline);
+    }
+    let pieces=[polygon];
+    for(const outline of overlaps) pieces=pieces.flatMap(poly=>clipEmbankment(poly,outline));
+    return pieces;
+  }
+
   function addRoadsideGround({heightAt,surface,setTerrainUV}){
     const positions=[],indices=[];
     for(const path of paths){
@@ -606,7 +680,7 @@ export async function buildApproaches({data,network,scene,start,end,grade,deckSu
           const atAbutment=(path===west||path===east)
             ? T.MathUtils.smoothstep(p.distance,0,13) : 1;
           const edge=(p.localReference||p.frontage>0)?p.width-.09:p.width;
-          const roadY=p.y-.015*edge;
+          const roadY=p.y-(p.crown??.015)*edge;
           const edgeX=p.x+p.nx*edge*side, edgeZ=p.z+p.nz*edge*side;
           const rise=Math.max(0,roadY-heightAt(edgeX,edgeZ));
           const normalReach=p.localReference?3.6+Math.min(rise*3.1,13):2.4+Math.min(rise*2.8,11);
@@ -628,7 +702,7 @@ export async function buildApproaches({data,network,scene,start,end,grade,deckSu
             if(apronY!==null) y=Math.min(y,apronY-.07);
             const road=nearest(x,z);
             if(road&&road.distance<road.width){
-              y=Math.min(y,road.y-.015*road.distance-.012);
+              y=Math.min(y,(road.surfaceY??road.y-.015*road.distance)-.012);
             }
             if((p.marketLink||p.bazarConnector)&&p.frontage>0&&fraction<=.22&&apronY===null){
               const shoulder=roadY-.055-(Math.abs(offset)-edge)*.13;
@@ -679,36 +753,13 @@ export async function buildApproaches({data,network,scene,start,end,grade,deckSu
       }
     }
     const geometry=new T.BufferGeometry();
-    // Cut overlapping embankment faces away from the three paved arms at
-    // this bend. The terrain mesh remains underneath the paved junction.
-    const pavement=[];
-    for(const path of sideStreets){
-      if(!(path[0].marketFrontage||path[0].marketLink||path[0].area===marketBend)) continue;
-      for(let i=1;i<path.length;i++){
-        const a=path[i-1],b=path[i];
-        if(!nearMarketBend(a)&&!nearMarketBend(b)) continue;
-        const edge=(p,side)=>({x:p.x+p.nx*p.width*side,z:p.z+p.nz*p.width*side});
-        pavement.push(convexOutline([edge(a,1),edge(a,-1),edge(b,1),edge(b,-1)]));
-      }
-    }
-    for(const j of junctions) if(j.apron&&nearMarketBend(j)) pavement.push(j.apron);
-
-    function clipEmbankment(points,outline){
-      if(outline.reduce((poly,a,i)=>clipEdge(poly,a,outline[(i+1)%outline.length],1),points).length<3) return [points];
-      const pieces=[];
-      for(let i=0;i<outline.length&&points.length>=3;i++){
-        const a=outline[i],b=outline[(i+1)%outline.length];
-        const outside=clipEdge(points,a,b,-1);
-        if(polygonArea(outside)>1e-6) pieces.push(outside);
-        points=clipEdge(points,a,b,1);
-      }
-      return pieces;
-    }
     const visible=[];
     for(let i=0;i<indices.length;i+=3){
       const a=indices[i],b=indices[i+1],c=indices[i+2];
-      const near=index=>Math.hypot(positions[index*3]+418,positions[index*3+2]+81)<32;
-      if(!near(a)&&!near(b)&&!near(c)){
+      const ax=positions[a*3],bx=positions[b*3],cx=positions[c*3];
+      const az=positions[a*3+2],bz=positions[b*3+2],cz=positions[c*3+2];
+      if(Math.max(ax,bx,cx)<minPavedX||Math.min(ax,bx,cx)>maxPavedX||
+        Math.max(az,bz,cz)<minPavedZ||Math.min(az,bz,cz)>maxPavedZ){
         visible.push(a,b,c);
         continue;
       }
@@ -716,7 +767,11 @@ export async function buildApproaches({data,network,scene,start,end,grade,deckSu
         const at=index*3;
         return {x:positions[at],y:positions[at+1],z:positions[at+2]};
       });
-      const pieces=pavement.reduce((polys,outline)=>polys.flatMap(poly=>clipEmbankment(poly,outline)),[original]);
+      const pieces=outsidePavement(original);
+      if(pieces.length===1&&pieces[0]===original){
+        visible.push(a,b,c);
+        continue;
+      }
       for(const poly of pieces){
         const start=positions.length/3;
         for(const {x,y,z} of poly) positions.push(x,y,z);
@@ -757,15 +812,22 @@ export async function buildApproaches({data,network,scene,start,end,grade,deckSu
       }
       return weight?T.MathUtils.lerp(ground,total/weight,best):ground;
     }
-    connectorSurface=(x,z)=>anchor(x,z,heightAt(x,z))+.025;
+    connectorSurface=(x,z)=>{
+      const ground=heightAt(x,z);
+      return Math.max(ground,anchor(x,z,ground))+.025;
+    };
     const roadVertices=[],shoulderVertices=[],fillVertices=[];
     function stamp(outline,buffer,elevation){
-      for(const triangle of trianglesOver(outline)){
-        const polygon=triangle.reduce((points,a,i)=>
-          clipEdge(points,a,triangle[(i+1)%3],1),outline);
-        for(let i=1;i<polygon.length-1;i++){
-          for(const point of [polygon[0],polygon[i+1],polygon[i]]){
-            buffer.push(point.x,elevation(point.x,point.z),point.z);
+      if(outline.length<3) return;
+      const patches=buffer===roadVertices?[outline]:outsidePavement(outline);
+      for(const patch of patches){
+        for(const triangle of trianglesOver(patch)){
+          const polygon=triangle.reduce((points,a,i)=>
+            clipEdge(points,a,triangle[(i+1)%3],1),patch);
+          for(let i=1;i<polygon.length-1;i++){
+            for(const point of [polygon[0],polygon[i+1],polygon[i]]){
+              buffer.push(point.x,elevation(point.x,point.z),point.z);
+            }
           }
         }
       }
@@ -837,7 +899,7 @@ export async function buildApproaches({data,network,scene,start,end,grade,deckSu
     const x=T.MathUtils.lerp(a.x,b.x,t)+nx*lateral;
     const z=T.MathUtils.lerp(a.z,b.z,t)+nz*lateral;
     const y=junctionHeight(x,z)??(a.bazarConnector&&connectorSurface?connectorSurface(x,z):
-      T.MathUtils.lerp(a.y,b.y,t)-.015*Math.min(Math.abs(lateral),a.width));
+      T.MathUtils.lerp(a.y,b.y,t)-T.MathUtils.lerp(a.crown??.015,b.crown??.015,t)*Math.min(Math.abs(lateral),a.width));
     return {x,y,z,yaw:Math.atan2(nz,-nx)};
   }
 
@@ -888,10 +950,10 @@ export async function buildApproaches({data,network,scene,start,end,grade,deckSu
   }
   function junctionHeight(x,z){
     const point={x,z};
-    for(const {x:cx,z:cz,y,apron,terrainApron} of junctions){
+    for(const {x:cx,z:cz,y,apron,terrainApron,marketApron} of junctions){
       if(!apron||(x-cx)**2+(z-cz)**2>16**2) continue;
       if(apron.every((a,i)=>cross(a,apron[(i+1)%apron.length],point)>=-1e-5))
-        return terrainApron&&connectorSurface?connectorSurface(x,z):y+.018;
+        return terrainApron&&connectorSurface?connectorSurface(x,z):y+(marketApron?0:.018);
     }
     return null;
   }
@@ -922,7 +984,7 @@ export async function buildApproaches({data,network,scene,start,end,grade,deckSu
             const offset=T.MathUtils.lerp(-a.width,a.width,k/across);
             const x=T.MathUtils.lerp(a.x+a.nx*offset,b.x+b.nx*offset,t);
             const z=T.MathUtils.lerp(a.z+a.nz*offset,b.z+b.nz*offset,t);
-            const y=T.MathUtils.lerp(a.y,b.y,t)-.015*Math.abs(offset);
+            const y=T.MathUtils.lerp(a.y,b.y,t)-T.MathUtils.lerp(a.crown??.015,b.crown??.015,t)*Math.abs(offset);
             lowerTerrain(x,z,y);
           }
         }
@@ -930,11 +992,12 @@ export async function buildApproaches({data,network,scene,start,end,grade,deckSu
     });
   }
   function clearRoadTerrain(lowerTerrain){
+    const bazarPaths=new Set(sideStreets);
     for(const path of paths){
       if(path[0].bazarConnector) continue;
       for(const [index,a] of path.entries()){
         const b=path[index+1];
-        if(b&&nearMarketBend(a)&&(a.marketFrontage||a.marketLink||a.area===marketBend)){
+        if(b&&bazarPaths.has(path)&&!(a.bridge&&b.bridge)){
           const steps=Math.max(1,Math.ceil((b.distance-a.distance)*2));
           const across=Math.ceil(a.width*4);
           for(let step=0;step<=steps;step++){
@@ -943,7 +1006,7 @@ export async function buildApproaches({data,network,scene,start,end,grade,deckSu
               const offset=T.MathUtils.lerp(-a.width,a.width,side/across);
               lowerTerrain(T.MathUtils.lerp(a.x+a.nx*offset,b.x+b.nx*offset,t),
                 T.MathUtils.lerp(a.z+a.nz*offset,b.z+b.nz*offset,t),
-                T.MathUtils.lerp(a.y,b.y,t)-.015*Math.abs(offset));
+                T.MathUtils.lerp(a.y,b.y,t)-T.MathUtils.lerp(a.crown??.015,b.crown??.015,t)*Math.abs(offset));
             }
           }
         }
@@ -951,7 +1014,7 @@ export async function buildApproaches({data,network,scene,start,end,grade,deckSu
         for(const side of [-.96,0,.96]){
           const offset=a.width*side;
           const x=a.x+a.nx*offset,z=a.z+a.nz*offset;
-          lowerTerrain(x,z,a.y-.015*Math.abs(offset));
+          lowerTerrain(x,z,a.y-(a.crown??.015)*Math.abs(offset));
         }
       }
     }
