@@ -29,30 +29,77 @@ export function addPavementDetail(surface){
   };
 }
 
-function makePath(points,{sampleHeight,joinHeight,width,area}){
+function makePath(points,{sampleHeight,joinHeight,width,area,kind,bridges=[],waterHeight}){
   const curve=new T.CatmullRomCurve3(points.map(([x,z])=>new T.Vector3(x,0,z)));
-  // Keep mapped nodes in the sampled curve, especially at shared junctions.
-  const raw=[];
+  const raw=[],nodes=[];
+  let distance=0;
+  function push(point,node){
+    if(raw.length) distance+=point.distanceTo(raw.at(-1).point);
+    raw.push({point,node,distance});
+  }
+  // Keep OSM vertices at junctions and at both ends of every mapped span.
   for(let leg=0;leg<points.length-1;leg++){
     const a=points[leg],b=points[leg+1];
-    const count=Math.max(1,Math.ceil(Math.hypot(b[0]-a[0],b[1]-a[1])/2.8));
+    const count=Math.max(1,Math.ceil(Math.hypot(b[0]-a[0],b[1]-a[1])/3.6));
+    const structure=bridges.some(([first,last])=>leg>=first&&leg<last);
+    nodes.push(raw.length);
     for(let step=0;step<count;step++){
-      const point=step===0?new T.Vector3(a[0],0,a[1]):curve.getPoint((leg+step/count)/(points.length-1));
-      raw.push({point,node:step===0?a.join(','):null});
+      const fraction=step/count;
+      const point=step===0||structure
+        ?new T.Vector3(T.MathUtils.lerp(a[0],b[0],fraction),0,T.MathUtils.lerp(a[1],b[1],fraction))
+        :curve.getPoint((leg+fraction)/(points.length-1));
+      push(point,step===0?a.join(','):null);
     }
   }
   const last=points.at(-1);
-  raw.push({point:new T.Vector3(last[0],0,last[1]),node:last.join(',')});
-  const heights=raw.map(({point})=>sampleHeight(point.x,point.z));
-  let distance=0;
-  return raw.map(({point:p,node},index)=>{
-    if(index>0) distance+=p.distanceTo(raw[index-1].point);
-    const start=Math.max(0,index-2), end=Math.min(raw.length,index+3);
-    const terrain=heights.slice(start,end).reduce((total,y)=>total+y,0)/(end-start);
-    const y=joinHeight===undefined?terrain+.08:
-      T.MathUtils.lerp(joinHeight,terrain+.12,T.MathUtils.smoothstep(distance,0,75));
+  nodes.push(raw.length);
+  push(new T.Vector3(last[0],0,last[1]),last.join(','));
+
+  const terrain=raw.map(({point})=>sampleHeight(point.x,point.z));
+  const radius=kind==='highway'?30:kind==='local'?21:14;
+  const maxGrade=kind==='highway'?.095:kind==='local'?.16:kind==='track'?.24:.38;
+  const heights=raw.map((row,index)=>{
+    let total=terrain[index],weight=1;
+    for(const direction of [-1,1]){
+      for(let i=index+direction;raw[i];i+=direction){
+        const separation=Math.abs(raw[i].distance-row.distance);
+        if(separation>=radius) break;
+        const influence=(1-separation/radius)**2;
+        total+=terrain[i]*influence;
+        weight+=influence;
+      }
+    }
+    const fitted=total/weight+.12;
+    return joinHeight===undefined?fitted:
+      T.MathUtils.lerp(joinHeight,fitted,T.MathUtils.smoothstep(row.distance,0,75));
+  });
+  const spanStarts=new Set(),spans=new Set();
+  for(const [first,last] of bridges){
+    const a=nodes[first],b=nodes[last];
+    const length=raw[b].distance-raw[a].distance;
+    const bankA=heights[Math.max(0,a-3)],bankB=heights[Math.min(raw.length-1,b+3)];
+    const levelA=Math.max(bankA,waterHeight(raw[a].point.x,raw[a].point.z));
+    const levelB=Math.max(bankB,waterHeight(raw[b].point.x,raw[b].point.z));
+    for(let i=a;i<=b;i++){
+      heights[i]=T.MathUtils.lerp(levelA,levelB,(raw[i].distance-raw[a].distance)/length);
+      spans.add(i);
+    }
+    spanStarts.add(a);
+  }
+  // Limit noisy DEM-derived slopes on each side of a bridge or approach
+  // anchor. Leave mapped bridge decks straight between their abutments.
+  for(const direction of [-1,1]){
+    for(let i=direction>0?1:raw.length-2;i>=0&&i<raw.length;i+=direction){
+      if(spans.has(i)||(i===0&&joinHeight!==undefined)) continue;
+      const other=i-direction;
+      const delta=Math.abs(raw[i].distance-raw[other].distance)*maxGrade;
+      heights[i]=clamp(heights[i],heights[other]-delta,heights[other]+delta);
+    }
+  }
+  return raw.map(({point:p,node,distance},index)=>{
     const tangent=raw[Math.min(index+1,raw.length-1)].point.clone().sub(raw[Math.max(0,index-1)].point).normalize();
-    return {x:p.x,z:p.z,y,distance,nx:-tangent.z,nz:tangent.x,width,area,node};
+    return {x:p.x,z:p.z,y:heights[index],distance,nx:-tangent.z,nz:tangent.x,width,area,node,
+      bridge:spans.has(index),spanStart:spanStarts.has(index)};
   });
 }
 
@@ -102,20 +149,62 @@ function convexOutline(points){
   return chain(sorted).concat(chain(sorted.slice().reverse()));
 }
 
-export async function buildApproaches({data,scene,start,end,grade,deckSurface,sampleHeight,roadTexture,halfRoadWidth}){
-  const westPoints=[[start,0],[start-15,0],...data.west.slice(1)];
-  const eastPoints=[[end,0],[end+16,0],...data.east.slice(1).map(([x,z],i)=>
+export async function buildApproaches({data,network,scene,start,end,grade,deckSurface,sampleHeight,waterHeight,roadTexture,halfRoadWidth}){
+  const westPoints=[[start,0],[start-15,0],...network.west.slice(1)];
+  const eastPoints=[[end,0],[end+16,0],...network.east.slice(1).map(([x,z],i)=>
     [x,z*T.MathUtils.smoothstep(i,0,4)])];
-  const west=makePath(westPoints,{sampleHeight,joinHeight:grade(start),width:halfRoadWidth,area:'Chisapani Bazar'});
-  const east=makePath(eastPoints,{sampleHeight,joinHeight:grade(end),width:halfRoadWidth,area:'Mahendra Highway'});
+  const highway={sampleHeight,waterHeight,width:halfRoadWidth,kind:'highway'};
+  const west=makePath(westPoints,{...highway,joinHeight:grade(start),area:'Chisapani Bazar',
+    bridges:network.westBridges.map(([a,b])=>[a+1,b+1])});
+  const east=makePath(eastPoints,{...highway,joinHeight:grade(end),area:'Mahendra Highway',
+    bridges:network.eastBridges.map(([a,b])=>[a+1,b+1])});
+  for(const row of west) if(row.distance>420) row.area='Mahendra Highway';
   // Match the bridge cross-section exactly at each abutment.
   west[0].nx=east[0].nx=0;
   west[0].nz=-1;
   east[0].nz=1;
-  const sideStreets=data.streets.map(({points,kind})=>makePath(points,{
-    sampleHeight,width:kind==='path'?1.05:kind==='track'?1.55:2.15,area:'Chisapani Bazar'
-  }));
-  const paths=[west,east,...sideStreets];
+  const local=road=>{
+    const {points,kind,bridges}=road;
+    return makePath(points,{sampleHeight,waterHeight,bridges,
+      kind:kind==='track'||kind==='path'?kind:'local',
+      width:road.halfWidth??(kind==='path'?1.05:kind==='track'?1.55:2.15),
+      area:road.name??(road.osmWay?'Local road':'Chisapani Bazar')});
+  };
+  const sideStreets=data.streets.map(road=>local({...road,name:'Chisapani Bazar'}));
+  const extendedRoads=network.roads.map(local);
+  const paths=[west,east,...sideStreets,...extendedRoads];
+  // A separate, coarser index fits the surrounding terrain without
+  // enlarging the search used for walking and traffic poses.
+  const terrainCell=112;
+  const corridors=new Map();
+  for(const points of [westPoints,eastPoints,...data.streets.map(road=>road.points),
+    ...network.roads.map(road=>road.points)]){
+    for(let i=1;i<points.length;i++){
+      const [x,z]=points[i-1];
+      const [bx,bz]=points[i];
+      const dx=bx-x,dz=bz-z,lengthSq=dx*dx+dz*dz;
+      if(!lengthSq) continue;
+      const segment={x,z,dx,dz,lengthSq};
+      for(let u=Math.floor((Math.min(x,bx)-terrainCell)/terrainCell);
+        u<=Math.floor((Math.max(x,bx)+terrainCell)/terrainCell);u++){
+        for(let v=Math.floor((Math.min(z,bz)-terrainCell)/terrainCell);
+          v<=Math.floor((Math.max(z,bz)+terrainCell)/terrainCell);v++){
+          const key=u+','+v;
+          if(!corridors.has(key)) corridors.set(key,[]);
+          corridors.get(key).push(segment);
+        }
+      }
+    }
+  }
+  function terrainDistance(x,z){
+    const segments=corridors.get(Math.floor(x/terrainCell)+','+Math.floor(z/terrainCell));
+    let distanceSq=terrainCell**2;
+    if(segments) for(const {x:ax,z:az,dx,dz,lengthSq} of segments){
+      const t=clamp(((x-ax)*dx+(z-az)*dz)/lengthSq,0,1);
+      distanceSq=Math.min(distanceSq,(x-ax-t*dx)**2+(z-az-t*dz)**2);
+    }
+    return Math.sqrt(distanceSq);
+  }
   const mappedNodes=new Map();
   paths.forEach((path,pathIndex)=>{
     for(let i=0;i<path.length;i++){
@@ -132,8 +221,30 @@ export async function buildApproaches({data,scene,start,end,grade,deckSurface,sa
     const onHighway=shared[0].pathIndex<2;
     const first=shared[0].point;
     const y=onHighway?first.y:shared.reduce((total,entry)=>total+entry.point.y,0)/shared.length;
+    // Match the ribbon edges where two mapped ways continue as one road.
+    if(!onHighway&&shared.length===2&&shared[0].point.width===shared[1].point.width){
+      const ends=shared.map(({pathIndex,i})=>{
+        const path=paths[pathIndex];
+        if(i===0) return {next:path[1],direction:1};
+        if(i===path.length-1) return {next:path[i-1],direction:-1};
+        return null;
+      });
+      if(ends.every(Boolean)){
+        const tangentX=ends[0].next.x-ends[1].next.x;
+        const tangentZ=ends[0].next.z-ends[1].next.z;
+        const length=Math.hypot(tangentX,tangentZ);
+        if(length>0) shared.forEach(({point},i)=>{
+          const direction=i===0?ends[i].direction:-ends[i].direction;
+          point.nx=-tangentZ/length*direction;
+          point.nz=tangentX/length*direction;
+        });
+      }
+    }
     let apron=null;
-    if(onHighway){
+    // A narrow access lane can meet the highway directly. A paved flare
+    // would make its entrance look much wider than the lane itself.
+    const needsApron=shared.some(({pathIndex,point})=>pathIndex>=2&&point.width>=2);
+    if(onHighway&&needsApron){
       const corners=[];
       for(const {pathIndex,i} of shared){
         const path=paths[pathIndex],origin=path[i];
@@ -212,7 +323,7 @@ export async function buildApproaches({data,scene,start,end,grade,deckSurface,sa
     const {entry,t}=closest;
     const {a,b}=entry;
     return {x:closest.x,z:closest.z,distance:Math.sqrt(bestSq),
-      y:T.MathUtils.lerp(a.y,b.y,t),width:a.width,area:a.area};
+      y:T.MathUtils.lerp(a.y,b.y,t),width:a.width,area:a.area,bridge:a.bridge&&b.bridge};
   }
 
   const paved=new T.MeshStandardMaterial({map:roadTexture,roughness:1,side:T.DoubleSide});
@@ -249,24 +360,67 @@ export async function buildApproaches({data,scene,start,end,grade,deckSurface,sa
     }
     return result;
   }
-  for(const path of paths){
-    const width=path[0].width,main=width>3;
-    addRibbon([path],shoulder,scene,-width-.58,width+.58,-.026);
-    addRibbon([path],paved,scene,-width,0);
-    addRibbon([path],paved,scene,0,width);
+  const dirt=new T.MeshStandardMaterial({color:0x887960,roughness:1,side:T.DoubleSide});
+  addPavementDetail(dirt);
+  const guard=new T.MeshStandardMaterial({color:0x8d9090,roughness:.76,side:T.DoubleSide});
+  const roadBatches=new Map(),bridgeFaces=[];
+  function ribbon(paths,surface,inner,outer,lift=0){
+    const key=[surface.id,inner,outer,lift].join(',');
+    if(!roadBatches.has(key)) roadBatches.set(key,{paths:[],surface,inner,outer,lift});
+    for(const path of paths) roadBatches.get(key).paths.push(path);
+  }
+  for(const [pathIndex,path] of paths.entries()){
+    const width=path[0].width,main=pathIndex<2;
+    const road=network.roads[pathIndex-2-sideStreets.length];
+    const surface=road&&(road.kind==='path'||road.kind==='track')&&
+      !['paved','asphalt','concrete'].includes(road.surface)?dirt:paved;
+    const shoulderWidth=road?.halfWidth===undefined?.58:.22;
+    ribbon([path],shoulder,-width-shoulderWidth,width+shoulderWidth,-.026);
+    ribbon([path],surface,-width,0);
+    ribbon([path],surface,0,width);
+    const spans=[];
+    let span=null;
+    for(const point of path){
+      if(point.spanStart){span=[];spans.push(span);}
+      if(point.bridge&&span) span.push(point);
+      else span=null;
+    }
+    if(spans.length){
+      ribbon(spans.map(span=>span.map(point=>({...point,y:point.y-.38}))),guard,-width,width);
+      for(const span of spans){
+        for(let i=1;i<span.length;i++){
+          for(const side of [-1,1]){
+            const edge=width*side;
+            const corner=(p,offset)=>[p.x+p.nx*edge,p.y-.015*width+offset,p.z+p.nz*edge];
+            const a=span[i-1],b=span[i];
+            bridgeFaces.push(...corner(a,-.38),...corner(b,-.38),...corner(a,.45),
+              ...corner(a,.45),...corner(b,-.38),...corner(b,.45));
+          }
+        }
+      }
+    }
     if(main){
       const center=dashes(path,9).filter(([p])=>!junctions.some(j=>
         j.apron&&Math.hypot(p.x-j.x,p.z-j.z)<10.5
       ));
-      addRibbon(center,marking,scene,-.05,.05,.009);
+      ribbon(center,marking,-.05,.05,.009);
       const edges=dashes(path,4).filter(([p])=>!junctions.some(j=>
         j.onHighway&&Math.hypot(p.x-j.x,p.z-j.z)<10
       ));
-      addRibbon(edges,edgePaint,scene,-width+.13,-width+.23,.008);
-      addRibbon(edges,edgePaint,scene,width-.23,width-.13,.008);
+      ribbon(edges,edgePaint,-width+.13,-width+.23,.008);
+      ribbon(edges,edgePaint,width-.23,width-.13,.008);
     }
   }
 
+  for(const {paths,surface,inner,outer,lift} of roadBatches.values()){
+    addRibbon(paths,surface,scene,inner,outer,lift);
+  }
+  if(bridgeFaces.length){
+    const geometry=new T.BufferGeometry();
+    geometry.setAttribute('position',new T.Float32BufferAttribute(bridgeFaces,3));
+    geometry.computeVertexNormals();
+    scene.add(new T.Mesh(geometry,guard));
+  }
   await document.fonts.load(devanagari,bazarLabel+' '+bridgeLabel);
   function signMaterial(nepali,english){
     const board=document.createElement('canvas');
@@ -349,7 +503,7 @@ export async function buildApproaches({data,scene,start,end,grade,deckSurface,sa
             }
             positions.push(x,y,z);
           }
-          if(index===0) continue;
+          if(index===0||(p.bridge&&path[index-1].bridge)) continue;
           const row=first+(index-1)*7;
           for(let col=0;col<6;col++){
             const a=row+col,b=a+1,c=a+7,d=b+7;
@@ -448,7 +602,7 @@ export async function buildApproaches({data,scene,start,end,grade,deckSurface,sa
       if(!approaches.length) return;
       for(let i=1;i<path.length;i++){
         const a=path[i-1],b=path[i];
-        if(!approaches.some(join=>Math.abs(path[join.index].distance-a.distance)<35)) continue;
+        if((a.bridge&&b.bridge)||!approaches.some(join=>Math.abs(path[join.index].distance-a.distance)<35)) continue;
         const steps=Math.max(1,Math.ceil(b.distance-a.distance));
         const across=Math.ceil(a.width*2);
         for(let j=0;j<=steps;j++){
@@ -464,5 +618,18 @@ export async function buildApproaches({data,scene,start,end,grade,deckSurface,sa
       }
     });
   }
-  return {nearest,roadPose,trafficRoute,addRoadsideGround,junctionGrade,junctionHeight,clearJunctionTerrain,townStop:spot(west,89),eastStop:spot(east,228)};
+  function clearRoadTerrain(lowerTerrain){
+    for(const path of paths){
+      for(const [index,a] of path.entries()){
+        if(a.bridge||!index||index===path.length-1) continue;
+        for(const side of [-.96,0,.96]){
+          const offset=a.width*side;
+          const x=a.x+a.nx*offset,z=a.z+a.nz*offset;
+          lowerTerrain(x,z,a.y-.015*Math.abs(offset));
+        }
+      }
+    }
+  }
+  return {nearest,terrainDistance,roadPose,trafficRoute,addRoadsideGround,junctionGrade,junctionHeight,clearRoadTerrain,clearJunctionTerrain,townStop:spot(west,89),eastStop:spot(east,228),
+    westHighwayStop:spot(west,west.at(-1).distance-140),eastHighwayStop:spot(east,east.at(-1).distance-140)};
 }
