@@ -147,10 +147,11 @@ export function createSkyMaterial(sun){
   });
 }
 
-export function addTerrainDetail(surface){
+export function addTerrainDetail(surface,riverMask){
   // The satellite image provides land cover. These metre-scale layers
   // restore local contrast below the resolution of the original mosaic.
   surface.onBeforeCompile=shader=>{
+    shader.uniforms.riverTerrainMask={value:riverMask};
     shader.vertexShader=`
       varying vec3 detailPosition;
       varying float terrainSlope;
@@ -164,6 +165,7 @@ export function addTerrainDetail(surface){
     shader.fragmentShader=`
       varying vec3 detailPosition;
       varying float terrainSlope;
+      uniform sampler2D riverTerrainMask;
       ${noiseSource}
 
       float crownRelief(vec2 p){
@@ -196,8 +198,15 @@ export function addTerrainDetail(surface){
       #include <map_fragment>
       vec2 land=detailPosition.xz;
       float footprint=max(length(dFdx(land)),length(dFdy(land)));
-      float fineFade=1.-smoothstep(1.7,8.,footprint);
-      float crownFade=1.-smoothstep(3.,14.,footprint);
+      vec3 riverSurface=vec3(0.);
+      #ifdef USE_MAP
+        if(land.y>250.){
+          riverSurface=texture2D(riverTerrainMask,vMapUv).rgb;
+          riverSurface.b*=smoothstep(250.,610.,land.y);
+        }
+      #endif
+      float fineFade=1.-smoothstep(.65,3.8,footprint);
+      float crownFade=1.-smoothstep(2.2,11.,footprint);
       float colorScale=max(max(diffuseColor.r,diffuseColor.g),.035);
       float green=(diffuseColor.g-diffuseColor.r)/colorScale;
       float cover=smoothstep(.025,.31,green)
@@ -257,9 +266,17 @@ export function addTerrainDetail(surface){
       vec3 forests=diffuseColor.rgb*forestLight*canopyTint;
       vec3 openGround=diffuseColor.rgb*bareLight*mix(vec3(1.),rockTint,rock*.68);
       diffuseColor.rgb=mix(openGround,forests,cover);
+      if(riverSurface.b>.01){
+        float aggregate=valueNoise(land*2.7);
+        float bars=valueNoise(land*vec2(.082,.037));
+        float gravelDetail=.86+bars*.23+(aggregate-.5)*fineFade*.24;
+        vec3 gravelColor=mix(diffuseColor.rgb,vec3(.44,.40,.32),.31)*gravelDetail;
+        diffuseColor.rgb=mix(diffuseColor.rgb,gravelColor,riverSurface.b*.78);
+        surfaceHeight+=(aggregate-.5)*.062*fineFade*riverSurface.b;
+      }
     `).replace('#include <normal_fragment_maps>',`
       #include <normal_fragment_maps>
-      normal=reliefNormal(-vViewPosition,normal,surfaceHeight);
+      normal=reliefNormal(-vViewPosition,normal,surfaceHeight*crownFade);
     `).replace('#include <roughnessmap_fragment>',`
       #include <roughnessmap_fragment>
       roughnessFactor*=mix(1.,.87,rock*(.45+.55*ledges));

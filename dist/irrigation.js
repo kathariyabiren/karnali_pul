@@ -1,5 +1,5 @@
 import * as T from 'three';
-import {buildMainCanal,openCanalOutlines} from './main-canal.js?v=canal-elevations';
+import {buildMainCanal,openCanalOutlines} from './main-canal.js?v=seam-overlap';
 
 // OpenStreetMap ways 506335408–506335411 in bridge-local metres.
 const mouth=[-315.75,80.04], riverEnd=[-303.29,165.12];
@@ -49,9 +49,25 @@ function polygonShader(name,polygon){
     return inside;
   }`;
 }
+// Leave a small lip of native terrain under each modelled edge. Exact
+// shared plan boundaries can expose sky when the two surfaces differ in Y.
+function insetOutline(points,metres){
+  const vertices=points.map(([x,z])=>new T.Vector2(x,z));
+  const orientation=Math.sign(T.ShapeUtils.area(vertices));
+  return vertices.map((point,i)=>{
+    const previous=vertices[(i+vertices.length-1)%vertices.length];
+    const next=vertices[(i+1)%vertices.length];
+    const inward=(a,b)=>new T.Vector2(a.y-b.y,b.x-a.x).normalize().multiplyScalar(orientation);
+    const a=inward(previous,point),b=inward(point,next);
+    const normal=a.clone().add(b).normalize();
+    const offset=metres/Math.max(.55,normal.dot(b));
+    return point.clone().addScaledVector(normal,offset).toArray();
+  });
+}
 const footprintShader=polygonShader('inIntake',outline);
-const terraceShader=polygonShader('inTerrace',terraceOutline);
-const canalShader=openCanalOutlines.map((points,index)=>polygonShader('inCanal'+index,points)).join('\n');
+const intakeCutShader=polygonShader('cutIntake',insetOutline(outline,.58));
+const terraceShader=polygonShader('inTerrace',insetOutline(terraceOutline,.68));
+const canalShader=openCanalOutlines.map((points,index)=>polygonShader('inCanal'+index,insetOutline(points,.75))).join('\n');
 const canalCuts=openCanalOutlines.map((_,index)=>'inCanal'+index+'(vIntakePosition)').join('||');
 
 // Cut the mapped footprint into the rendered terrain without lowering the
@@ -66,11 +82,11 @@ function cutTerrain(surface){
     shader.fragmentShader=shader.fragmentShader
       .replace('#include <common>',`#include <common>
         varying vec2 vIntakePosition;
-        ${footprintShader}
+        ${intakeCutShader}
         ${terraceShader}
         ${canalShader}`)
       .replace('#include <clipping_planes_fragment>',
-        `#include <clipping_planes_fragment>\nif(inIntake(vIntakePosition)||inTerrace(vIntakePosition)||${canalCuts}) discard;`);
+        `#include <clipping_planes_fragment>\nif(cutIntake(vIntakePosition)||inTerrace(vIntakePosition)||${canalCuts}) discard;`);
   };
 }
 
@@ -102,6 +118,8 @@ export function createIrrigationIntake({scene,terrain,groundHeight,riverLevel,cl
     mesh(geometry,finish,false);
   }
   surface(outline,level-2.1,wetConcrete);
+  // A continuous footing backs the individual treads and retaining faces.
+  surface(terraceOutline,level-2.18,wetConcrete);
   function panel(a,b,low,high,finish){
     const positions=[a[0],low[0],a[1], b[0],low[1],b[1],
       b[0],high[1],b[1], a[0],high[0],a[1]];
@@ -175,6 +193,20 @@ export function createIrrigationIntake({scene,terrain,groundHeight,riverLevel,cl
     const hoist=mesh(new T.BoxGeometry(.48,.34,.61),metal);
     hoist.position.set(x,riverDeckY+.22,z);
   }
+  // Aerial reference: yellow lifting gantry over the primary gate deck.
+  const yellow=material(0xc5a349,{metalness:.36,roughness:.63});
+  const [gantryX,gantryZ]=riverPoint(.57);
+  const gantryTop=riverDeckY+5.3;
+  for(const z of [gantryZ-1.65,gantryZ+1.65]){
+    for(const x of [gantryX-1.4,gantryX-7.2]){
+      const leg=mesh(new T.BoxGeometry(.28,gantryTop-riverDeckY,.28),yellow);
+      leg.position.set(x,(gantryTop+riverDeckY)/2,z);
+      beam([x-.48,z],[x+.48,z],riverDeckY+.13,.55,.24,metal);
+    }
+    beam([gantryX-7.5,z],[gantryX-1.1,z],gantryTop,.31,.35,yellow);
+  }
+  beam([gantryX-4.4,gantryZ-1.65],[gantryX-4.4,gantryZ+1.65],gantryTop,.43,.43,metal);
+
   // Broad concrete steps and a low landing run from the headworks toward
   // the west abutment. Fit the upper edge to the existing bank elevations.
   const steps=10;
@@ -190,8 +222,19 @@ export function createIrrigationIntake({scene,terrain,groundHeight,riverLevel,cl
     geometry.computeVertexNormals();
     mesh(geometry,finish,false);
   }
+  function bankLip(point){
+    const outer=[point[0]-1.65,point[1]];
+    const access=stairAccessHeight(...outer);
+    return {point:outer,y:access===undefined?groundHeight(...outer)+.035:access-.045};
+  }
+  function terraceFooting(point){
+    return Math.min(level-2,groundHeight(...point)-.65);
+  }
   for(let i=1;i<terraceCrest.length;i++){
     const a=terraceCrest[i-1],b=terraceCrest[i];
+    const crestA=terraceRow(a,0),crestB=terraceRow(b,0);
+    tread(bankLip(a),bankLip(b),crestB,crestA,concrete);
+    panel(a,b,[terraceFooting(a),terraceFooting(b)],[crestA.y,crestB.y],wetConcrete);
     for(let j=0;j<steps;j++){
       const topA=terraceRow(a,j/steps),topB=terraceRow(b,j/steps);
       const nextA=terraceRow(a,(j+1)/steps),nextB=terraceRow(b,(j+1)/steps);
@@ -199,16 +242,27 @@ export function createIrrigationIntake({scene,terrain,groundHeight,riverLevel,cl
       panel(nextA.point,nextB.point,[nextA.y,nextB.y],[topA.y,topB.y],wetConcrete);
     }
     const footA=terraceRow(a,1),footB=terraceRow(b,1);
-    tread(footA,footB,{point:[footB.point[0]+landingWidth,b[1]],y:footB.y},
-      {point:[footA.point[0]+landingWidth,a[1]],y:footA.y},concrete);
+    const edgeA=[footA.point[0]+landingWidth,a[1]];
+    const edgeB=[footB.point[0]+landingWidth,b[1]];
+    tread(footA,footB,{point:edgeB,y:footB.y},{point:edgeA,y:footA.y},concrete);
+    panel(edgeA,edgeB,[terraceFooting(edgeA),terraceFooting(edgeB)],[footA.y,footB.y],wetConcrete);
   }
-  for(const point of [terraceCrest[0],terraceCrest.at(-1)]){
+  for(const [point,direction] of [[terraceCrest[0],-1],[terraceCrest.at(-1),1]]){
+    function tieToBank(a,b){
+      const bankSide=({point:[x,z]})=>{
+        const edge=[x,z+1.2*direction];
+        return {point:edge,y:groundHeight(...edge)+.025};
+      };
+      tread(a,b,bankSide(b),bankSide(a),concrete);
+      panel(a.point,b.point,[terraceFooting(a.point),terraceFooting(b.point)],[a.y,b.y],wetConcrete);
+    }
     for(let j=0;j<steps;j++){
-      const a=terraceRow(point,j/steps),b=terraceRow(point,(j+1)/steps);
-      panel(a.point,b.point,[level-2,level-2],[a.y,a.y],concrete);
+      const a=terraceRow(point,j/steps);
+      const b=terraceRow(point,(j+1)/steps);
+      tieToBank(a,{...b,y:a.y});
     }
     const foot=terraceRow(point,1);
-    panel(foot.point,[foot.point[0]+landingWidth,point[1]],[level-2,level-2],[foot.y,foot.y],concrete);
+    tieToBank(foot,{point:[foot.point[0]+landingWidth,point[1]],y:foot.y});
   }
   for(const [a,b] of [[mouth,riverFace[0]],[riverFace.at(-1),riverEnd]]){
     const [x,z]=lerp(a,b,.5);

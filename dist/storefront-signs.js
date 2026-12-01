@@ -1,5 +1,5 @@
 import * as T from 'three';
-import {civicBuildings,mappedBusinesses} from './map/bazar-businesses.js?v=civic-buildings';
+import {businessPlacements,civicBuildings,mappedBusinesses} from './map/bazar-businesses.js?v=business-footprints';
 
 const prefixes=[
   ['Karnali','कर्णाली'],['Chisapani','चिसापानी'],['Seti','सेती'],['Sajha','साझा'],
@@ -40,6 +40,13 @@ export function matchBazarBuildings(footprints){
   const choices=[];
   for(const [id,x,z,english,nepali,civic] of [...mappedBusinesses,...civicBuildings]){
     const location=new T.Vector2(x,z);
+    const placement=businessPlacements.get(id);
+    if(placement){
+      const [px,pz]=placement.vertex;
+      const footprint=footprints.find(points=>points.some(([vx,vz])=>vx===px&&vz===pz));
+      if(footprint) choices.push({id,location,footprint,name:[english,nepali],facade:placement.facade,distance:-1});
+      continue;
+    }
     for(const footprint of footprints){
       if(footprint.length<3) continue;
       let distance=Infinity,inside=false;
@@ -128,7 +135,7 @@ export async function addStorefrontSigns(scene,storefronts){
     const texture=new T.CanvasTexture(canvas);
     texture.colorSpace=T.SRGBColorSpace;
     texture.anisotropy=4;
-    const mesh=new T.Mesh(geometry,new T.MeshStandardMaterial({map:texture,roughness:.83}));
+    const mesh=new T.Mesh(geometry,new T.MeshStandardMaterial({map:texture,roughness:.83,polygonOffset:true,polygonOffsetFactor:-1,polygonOffsetUnits:-1}));
     mesh.name='Chisapani Bazar storefront signs';
     mesh.receiveShadow=true;
     scene.add(mesh);

@@ -100,7 +100,8 @@ export function buildMainCanal({group,level,groundHeight,concrete,wetConcrete,cl
   const crest=row=>flowY(row)+freeboard;
   const bed=row=>flowY(row)-waterDepth;
   const shoulder=(row,x,z)=>T.MathUtils.lerp(crest(row),Math.max(crest(row)+.25,groundHeight(x,z)),.54);
-  const realGround=(row,x,z)=>groundHeight(x,z)-.018;
+  const realGround=(row,x,z)=>groundHeight(x,z)-.055;
+  const bankFoot=(row,x,z)=>Math.min(realGround(row,x,z)-.45,bed(row));
   function portal(row,coverDirection){
     const above=row=>flowY(row)+1.32;
     const lintel=row=>flowY(row)+.57;
@@ -112,6 +113,8 @@ export function buildMainCanal({group,level,groundHeight,concrete,wetConcrete,cl
     addMesh([row,shifted],[[-tunnelHalfWidth,lintel],[tunnelHalfWidth,lintel]],concrete);
     for(const side of [-1,1]){
       addMesh([row,shifted],[[side*tunnelHalfWidth,bed],[side*crestHalfWidth,above]],concrete);
+      addMesh([row,shifted],[[side*crestHalfWidth,above],[side*17.5,shoulder],
+        [side*(corridorHalfWidth+.40),realGround]],bank,true);
     }
     const positions=[],uv=[],indices=[];
     const samples=[-corridorHalfWidth,-18,-crestHalfWidth,-tunnelHalfWidth,0,
@@ -159,6 +162,12 @@ export function buildMainCanal({group,level,groundHeight,concrete,wetConcrete,cl
       [-10.5,crest],[-crestHalfWidth,crest]],bank,true);
     addMesh(rows,[[crestHalfWidth,crest],[10.5,crest],
       [17.5,shoulder],[corridorHalfWidth+.40,realGround]],bank,true);
+    // Carry the bank below the terrain cut so low and oblique views
+    // cannot see through the seam between separate meshes.
+    for(const side of [-1,1]){
+      const edge=side*(corridorHalfWidth-.85);
+      addMesh(rows,[[edge,bankFoot],[edge,realGround]],bank,true);
+    }
     addMesh(rows,[[-waterHalfWidth,flowY],[waterHalfWidth,flowY]],water);
     portal(rows[0],-1);
     if(index<openReaches.length-1) portal(rows.at(-1),1);

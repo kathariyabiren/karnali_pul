@@ -3,14 +3,14 @@ import {canalTerrainOffsets,canalTerrainRows,canalTerrainSpacing,canalTerrainSta
 import {createDrive} from './drive.js?v=refined-models';
 import {createSceneAudio} from './scene-audio.js?v=first-person-drive';
 import {monitorMobileQuality} from './mobile-quality.js';
-import {addCloudShadows,addTerrainDetail,cloudShadowSource,createSkyMaterial} from './landscape.js?v=mountain-surface';
-import {addVegetation} from './vegetation.js?v=simple-bazar-trees';
+import {addCloudShadows,addTerrainDetail,cloudShadowSource,createSkyMaterial} from './landscape.js?v=floodplain-groves';
+import {addVegetation} from './vegetation.js?v=downstream-canopy';
 import {createBoat,raftLength,raftWidth} from './boat.js?v=blue-rd365xl';
 import {createBoat as createMotorboat} from './motorboat.js';
-import {addPavementDetail,buildApproaches,setPavementUV} from './approaches.js?v=scene-refinement';
+import {addPavementDetail,buildApproaches,setPavementUV} from './approaches.js?v=market-bend-pavement';
 import {createBazarActivity} from './bazar-activity.js?v=scene-refinement';
-import {buildChisapani} from './town.js?v=scene-refinement';
-import {createIrrigationIntake} from './irrigation.js?v=narrow-stair-access';
+import {buildChisapani} from './town.js?v=flush-storefronts';
+import {createIrrigationIntake} from './irrigation.js?v=seam-overlap';
 
 const $ = selector => document.querySelector(selector);
 const scene = new T.Scene();
@@ -570,6 +570,37 @@ if(comparison){
 }
 
 async function runWalkthrough(){
+  // Preserve the modelled diameter up close and reserve a fraction of a
+  // pixel of coverage for distant stays that would otherwise wink out.
+  const cableViewport=new T.Vector4();
+  const cablePixels={value:0};
+  stay.roughness=.78;
+  stay.alphaToCoverage=true;
+  const stayMesh=bridge.children.find(mesh=>mesh.material===stay);
+  stayMesh.castShadow=false;
+  stayMesh.onBeforeRender=(renderer,_,camera)=>{
+    cablePixels.value=renderer.getRenderTarget()===null
+      ?renderer.getCurrentViewport(cableViewport).w*camera.projectionMatrix.elements[5]:0;
+  };
+  stay.onBeforeCompile=shader=>{
+    shader.uniforms.cablePixels=cablePixels;
+    shader.vertexShader='uniform float cablePixels; varying float vCableCoverage;\n'+shader.vertexShader;
+    shader.vertexShader=shader.vertexShader.replace('#include <begin_vertex>',`
+      #include <begin_vertex>
+      vCableCoverage=1.;
+      #ifdef USE_INSTANCING
+        if(cablePixels>0.){
+          float radius=length(instanceMatrix[0].xyz);
+          float depth=-(modelViewMatrix*instanceMatrix*vec4(0.,position.y,0.,1.)).z;
+          float scale=max(1.,min(6.,.94*depth/max(.01,cablePixels*radius)));
+          transformed.xz*=scale;
+          vCableCoverage=max(.5,1./scale);
+        }
+      #endif`);
+    shader.fragmentShader='varying float vCableCoverage;\n'+shader.fragmentShader;
+    shader.fragmentShader=shader.fragmentShader.replace('#include <opaque_fragment>',
+      '#include <opaque_fragment>\ngl_FragColor.a=vCableCoverage;');
+  };
   // The DEM and satellite mosaic share a Web Mercator grid. Use ground
   // metres at Chisapani and rotate the grid into the deck's local axes.
   const gridWidth=1024, gridHeight=1280, sampleStep=4;
@@ -581,7 +612,18 @@ async function runWalkthrough(){
   const originU=((longitude+180)/360*tileCount-11890)*256;
   const originV=((1-Math.asinh(Math.tan(radians))/Math.PI)/2*tileCount-6828)*256;
   const axisEast=.750/Math.hypot(.750,.661), axisSouth=.661/Math.hypot(.750,.661);
-  const waterLevel=z=>2-z*.0027;
+  // Match the existing stage at the bridge and intake, then ease onto
+  // the lower-gradient gravel reach downstream.
+  const downstreamGradeStart=220, gradeTransition=350;
+  const nearGrade=.0027, gradeReduction=.0012;
+  const waterLevel=z=>{
+    const d=Math.max(0,z-downstreamGradeStart);
+    return 2-nearGrade*z+gradeReduction*d*d/(d+gradeTransition);
+  };
+  const waterGrade=z=>{
+    const ratio=gradeTransition/(Math.max(0,z-downstreamGradeStart)+gradeTransition);
+    return nearGrade-gradeReduction*(1-ratio*ratio);
+  };
   const asset=name=>new URL('./terrain/'+name,import.meta.url);
   const textureLoader=new T.TextureLoader();
   const [heightBytes,roadHeightBytes,satellite,waterMask,mapData,roadNetwork]=await Promise.all([
@@ -594,12 +636,12 @@ async function runWalkthrough(){
       return response.arrayBuffer();
     }),
     textureLoader.loadAsync(asset('chisapani-sentinel.jpg').href),
-    textureLoader.loadAsync(asset('chisapani-water.png').href),
-    fetch(new URL('./map/chisapani.json?v=upstream-road-join',import.meta.url)).then(response=>{
+    textureLoader.loadAsync(asset('chisapani-water.png?v=floodplain-top-view').href),
+    fetch(new URL('./map/chisapani.json?v=market-bend-junction',import.meta.url)).then(response=>{
       if(!response.ok) throw new Error('Unable to read the Chisapani road and building map');
       return response.json();
     }),
-    fetch(new URL('./map/road-network.json?v=narrow-stair-access',import.meta.url)).then(response=>{
+    fetch(new URL('./map/road-network.json?v=bazar-street-layout',import.meta.url)).then(response=>{
       if(!response.ok) throw new Error('Unable to read the full road map');
       return response.json();
     })
@@ -649,11 +691,25 @@ async function runWalkthrough(){
   }
   function ground(u,v,x,z){
     const dem=elevation(u,v);
-    const wet=maskPixels[pixelIndex(u,v)]/255;
+    const index=pixelIndex(u,v);
+    const wet=maskPixels[index]/255;
     const y=wet<.20?T.MathUtils.lerp(dem,canalGround(x,z,dem),
       1-T.MathUtils.smoothstep(wet,.03,.20)):dem;
     const riverY=waterLevel(z);
-    const channel=T.MathUtils.lerp(y,Math.min(y,riverY-1.8),wet);
+    const downstream=T.MathUtils.smoothstep(z,250,610);
+    const depth=T.MathUtils.lerp(1.8,.35+2.45*T.MathUtils.smoothstep(maskPixels[index+1]/255,.54,1),downstream);
+    const gravel=downstream*maskPixels[index+2]/255;
+    let bank=T.MathUtils.lerp(y,clamp(y,riverY+.45,riverY+4.2),gravel);
+    if(downstream>0&&wet<.7&&bank>riverY+.3){
+      // Pull steep DEM cells down to the water along the immediate bank.
+      // The extra samples let narrow braids reach the continuous terrain.
+      const step=1.35;
+      const nearbyWet=Math.max(maskPixels[pixelIndex(u-step,v)],maskPixels[pixelIndex(u+step,v)],
+        maskPixels[pixelIndex(u,v-step)],maskPixels[pixelIndex(u,v+step)])/255;
+      const shore=downstream*T.MathUtils.smoothstep(nearbyWet,.25,.90);
+      bank=T.MathUtils.lerp(bank,riverY+.25,shore);
+    }
+    const channel=T.MathUtils.lerp(bank,Math.min(bank,riverY-depth),wet);
     // Keep the tower on a low gravel bar. Taper the cut into the natural
     // bed beyond the pier while preserving the water mask at its edges.
     const barDistance=Math.hypot((x-24)/89,(z-10)/105);
@@ -725,12 +781,23 @@ async function runWalkthrough(){
       continue;
     }
     const corridor=1-T.MathUtils.smoothstep(highways.terrainDistance(x,z),28,112);
-    const fitted=T.MathUtils.lerp(y,roadTerrain(x,z,y),corridor);
+    let fitted=T.MathUtils.lerp(y,roadTerrain(x,z,y),corridor);
+    if(road?.bazarConnector){
+      vertices.setY(i,fitted);
+      continue;
+    }
+    if(road?.frontage>0){
+      const setback=Math.max(0,road.distance-road.width);
+      const bank=road.y-.22-setback*.18;
+      const fill=road.frontage*(1-T.MathUtils.smoothstep(setback,13,27));
+      fitted=T.MathUtils.lerp(fitted,Math.max(fitted,bank),fill);
+    }
     if(!road||road.bridge||road.distance>=34){
       vertices.setY(i,fitted);
       continue;
     }
-    const cut=1-T.MathUtils.smoothstep(road.distance,road.width+2,road.width+21);
+    const shoulder=road.localReference?13:21;
+    const cut=1-T.MathUtils.smoothstep(road.distance,road.width+2,road.width+shoulder);
     vertices.setY(i,T.MathUtils.lerp(fitted,road.y-.22,cut));
   }
   // The pavement can pass through a DEM cell without going near its
@@ -749,7 +816,7 @@ async function runWalkthrough(){
   highways.clearJunctionTerrain(clearRoadSurface);
   geo.computeVertexNormals();
   const terrain=new T.Mesh(geo,material(0xffffff,{map:satellite,roughness:1}));
-  addTerrainDetail(terrain.material);
+  addTerrainDetail(terrain.material,waterMask);
   addCloudShadows(terrain.material,sky.material.uniforms);
   terrain.receiveShadow=true;
   scene.add(terrain);
@@ -766,10 +833,29 @@ async function runWalkthrough(){
     setTerrainUV:(buffer,index,x,z)=>buffer.setXY(index,worldToU(x,z)/gridWidth,1-worldToV(x,z)/gridHeight)
   });
 
-  const stalls=[];
+  function* terrainTrianglesOver(outline){
+    const gridU=outline.map(point=>(worldToU(point.x,point.z)-.5)/sampleStep);
+    const gridV=outline.map(point=>(worldToV(point.x,point.z)-.5)/sampleStep);
+    const left=Math.max(0,Math.floor(Math.min(...gridU)));
+    const right=Math.min(columns-2,Math.floor(Math.max(...gridU)));
+    const top=Math.max(0,Math.floor(Math.min(...gridV)));
+    const bottom=Math.min(rows-2,Math.floor(Math.max(...gridV)));
+    const point=index=>({x:vertices.getX(index),z:vertices.getZ(index)});
+    for(let row=top;row<=bottom;row++){
+      for(let col=left;col<=right;col++){
+        const a=row*columns+col,b=a+columns,c=b+1,d=a+1;
+        yield [point(a),point(d),point(b)];
+        yield [point(c),point(b),point(d)];
+      }
+    }
+  }
+  highways.addTerrainConnectors({heightAt:meshHeight,trianglesOver:terrainTrianglesOver,
+    terrainSurface:terrain.material,
+    setTerrainUV:(buffer,index,x,z)=>buffer.setXY(index,worldToU(x,z)/gridWidth,1-worldToV(x,z)/gridHeight)});
+
   const townContains=await buildChisapani({scene,footprints:mapData.buildings,
     heightAt:meshHeight,
-    roadNear:highways.nearest,random,onFruitStall:stall=>stalls.push(stall)});
+    roadNear:highways.nearest,fitFootprint:highways.fitBuildingFootprint,random});
   function sampleVegetationGround(x,z){
     if(irrigation.contains(x,z)||(Math.abs(z)<15&&x>xStart-55&&x<xEnd+55)) return null;
     const road=highways.nearest(x,z);
@@ -780,30 +866,108 @@ async function runWalkthrough(){
     const red=landPixels[index],green=landPixels[index+1],blue=landPixels[index+2];
     if(green<red+3||green<blue+8||green>135||maskPixels[index]>32) return null;
     if(y<waterLevel(z)+5||rise>56) return null;
-    return {y,cover:T.MathUtils.clamp((green-red-3)/15,0,1),shrub:rise>28||green-red<7||y<waterLevel(z)+13};
+    return {y,cover:T.MathUtils.clamp((green-red-3)/15,0,1),shrub:rise>28||green-red<7||y<waterLevel(z)+13,
+      roadside:Boolean(road&&road.distance<27)};
   }
-  // Small groups on the Kailali bank, on either side of the abutment
-  // and beyond the irrigation intake. Heights are in metres.
+  // Photo-guided groves: dense on the upstream bank, open at the
+  // market junction, and scattered along back streets toward the hillside.
   const bazarTreeLocations=[
-    [-339,-13,9.6],[-343,14,7.2],[-352,22,10.6],
-    [-323,31,7.4],[-320,53,8.8],[-326,-29,8.4],
-    [-328,-48,9.8],[-321,-69,7.5],[-328,-92,8.9],
-    [-377,234,8.8],[-360,255,10.1],[-371,279,7.8],
+    [-341,-17,11.8],[-349,-24,9.4],[-331,-27,8.1],[-343,14,7.2],[-352,22,10.6],
+    [-362,28,8.1],[-323,31,7.4],[-320,53,8.8],
+    [-329,-44,10.7],[-338,-48,9.0],[-327,-56,8.8],
+    [-321,-69,9.5],[-334,-72,10.8],[-319,-81,7.5],[-328,-92,8.9],
+    [-317,-106,9.7],[-335,-113,9.4],[-326,-126,8.1],[-326,-162,9.2],
+    [-341,-171,10.4],[-329,-187,8.6],[-347,-193,8.3],[-333,-207,10.4],
     [-365,-38,7.6],[-357,-65,9.1],[-346,-82,7.3],[-379,4,8.4],
+    [-377,234,8.8],[-360,255,10.1],[-371,279,7.8],
     [-407,31,6.8],[-384,70,8.5],[-404,110,7.8],[-421,181,8.6],
     [-451,-22,7.7],[-479,-55,7.4],[-493,-19,6.7],[-509,22,7.7],
     [-521,51,8.9],[-455,55,8.6],[-460,100,7.5],[-520,116,9.7],
     [-481,170,8.7],[-530,165,9.2],[-488,-86,7.1],[-409,-49,6.6]
   ];
-  const plantings=bazarTreeLocations.flatMap(([x,z,height],index)=>{
+  for(const [cx,cz] of [[-350,-141],[-366,-194],[-377,-242],[-410,-188],[-443,-125],
+    [-484,-100],[-536,-55],[-585,25],[-564,145]]){
+    for(const [dx,dz,height] of [[0,0,9.1],[-8,5,7.5],[7,7,8.6],[-3,-9,7.3]]){
+      bazarTreeLocations.push([cx+dx,cz+dz,height]);
+    }
+  }
+  const plantings=[];
+  const seededVergeRandom=seed=>()=>{
+    seed=(Math.imul(seed,1664525)+1013904223)>>>0;
+    return seed/4294967296;
+  };
+  const vergeRandom=seededVergeRandom(6301);
+  const highwayTreeLocations=[
+    ...highways.highwayVergeSites(vergeRandom),
+    ...highways.highwayVergeSites(seededVergeRandom(5479),.48)
+  ];
+  for(const [x,z,height] of [...bazarTreeLocations,...highwayTreeLocations]){
     const ground=sampleTerrainMesh(x,z);
     const road=highways.nearest(x,z);
-    if(!ground||ground.y<waterLevel(z)+2||maskPixels[ground.index]>=128||
-      irrigation.contains(x,z)||townContains(x,z)||(road&&road.distance<road.width+5)) return [];
-    return [{x,y:ground.y,z,height,kind:3,angle:index*2.4,
-      width:.83+(index%4)*.15,brightness:.86+(index%4)*.05}];
-  });
-  const updateVegetation=addVegetation({scene,sampleGround:sampleVegetationGround,random,plantings,
+    if(!ground||ground.y<waterLevel(z)+2||ground.rise>26||maskPixels[ground.index]>=128||
+      irrigation.contains(x,z)||(road&&road.distance<road.width+5)||
+      plantings.some(tree=>(tree.x-x)**2+(tree.z-z)**2<30)) continue;
+    const clearance=height*.28;
+    if([[0,0],[clearance,0],[-clearance,0],[0,clearance],[0,-clearance]]
+      .some(([dx,dz])=>townContains(x+dx,z+dz))) continue;
+    const index=plantings.length;
+    plantings.push({x,y:ground.y,z,height,kind:3,angle:index*2.4,
+      width:.88+(index%4)*.12,brightness:.92+(index%4)*.055,roadside:Boolean(road&&road.distance<31)});
+  }
+  const regionalTrees=[];
+  const groveCells=new Map();
+  const treeSpacing=14;
+  function groveHasTree(x,z){
+    const col=Math.floor(x/treeSpacing),row=Math.floor(z/treeSpacing);
+    for(let i=col-1;i<=col+1;i++){
+      for(let j=row-1;j<=row+1;j++){
+        const nearby=groveCells.get(i+','+j);
+        if(nearby?.some(tree=>(tree.x-x)**2+(tree.z-z)**2<treeSpacing**2)) return true;
+      }
+    }
+    return false;
+  }
+  // Scatter one jittered candidate per image cell, then let the actual
+  // vegetation colours and terrain drive which candidates survive.
+  function scatterRegionalTrees(spacing,floodplainOnly){
+    for(let row=Math.floor(originV)+20;row<gridHeight-spacing;row+=spacing){
+      for(let col=spacing;col<gridWidth-spacing;col+=spacing){
+        const u=col+vergeRandom()*spacing,v=row+vergeRandom()*spacing;
+        const east=(u-originU)*pixelMeters,south=(v-originV)*pixelMeters;
+        const x=east*axisEast+south*axisSouth,z=-east*axisSouth+south*axisEast;
+        if(z<190) continue;
+        if(!floodplainOnly&&Math.abs(x)<1550&&z<1675&&sampleVegetationGround(x,z)) continue;
+        const ground=sampleTerrainMesh(x,z);
+        if(!ground||ground.y<waterLevel(z)+1.7||ground.rise>39||irrigation.contains(x,z)) continue;
+        const {index}=ground;
+        if(maskPixels[index]>22||maskPixels[index+2]>90||townContains(x,z)) continue;
+        const road=highways.nearest(x,z);
+        if((road&&road.distance<road.width+5)||plantings.some(tree=>(tree.x-x)**2+(tree.z-z)**2<36)) continue;
+        const red=landPixels[index],green=landPixels[index+1],blue=landPixels[index+2];
+        const greenness=T.MathUtils.smoothstep(green-red,3,17)*T.MathUtils.smoothstep(green-blue,7,24);
+        const woodland=greenness*(1-T.MathUtils.smoothstep(green,100,145));
+        const floodplain=1-T.MathUtils.smoothstep(ground.y-waterLevel(z),8,42);
+        if(floodplainOnly){
+          if(floodplain<.58||ground.rise>11||groveHasTree(x,z)) continue;
+        }
+        const density=floodplainOnly?floodplain*.88:T.MathUtils.lerp(.92,.55,floodplain);
+        if(vergeRandom()>woodland*density) continue;
+        const height=T.MathUtils.lerp(6,12,vergeRandom())*(1-.23*floodplain);
+        const tree={x,y:ground.y-.12,z,height,angle:vergeRandom()*Math.PI*2,
+          width:.86+vergeRandom()*.63,brightness:.81+vergeRandom()*.27,priority:vergeRandom()};
+        regionalTrees.push(tree);
+        const key=Math.floor(x/treeSpacing)+','+Math.floor(z/treeSpacing);
+        if(!groveCells.has(key)) groveCells.set(key,[]);
+        groveCells.get(key).push(tree);
+      }
+    }
+  }
+  scatterRegionalTrees(9,false);
+  scatterRegionalTrees(4,true);
+  groveCells.clear();
+  regionalTrees.sort((a,b)=>a.priority-b.priority);
+  regionalTrees.length=Math.min(regionalTrees.length,3200);
+  const updateVegetation=addVegetation({scene,sampleGround:sampleVegetationGround,random,plantings,regionalTrees,
     skyUniforms:sky.material.uniforms});
 
   // Use the same wet pixels as the shader to determine where a reflection
@@ -843,14 +1007,14 @@ async function runWalkthrough(){
   });
   const reflectionCamera=new T.PerspectiveCamera();
   const reflectionMatrix=new T.Matrix4();
-  const waterNormal=new T.Vector3(0,1,.0027).normalize();
-  const riverPlane=new T.Plane().setFromNormalAndCoplanarPoint(waterNormal,new T.Vector3(0,2,0));
-  const reflectionClip=riverPlane.clone();
-  reflectionClip.constant-=.12;
+  const waterNormal=new T.Vector3();
+  const waterPlanePoint=new T.Vector3();
+  const riverPlane=new T.Plane();
+  const reflectionClip=new T.Plane();
   const reflectedOrigin=new T.Vector3(), reflectedForward=new T.Vector3(), reflectedUp=new T.Vector3();
   const boatWakes=Array.from({length:6},()=>new T.Vector4());
   const boatWakeStrengths=new Float32Array(boatWakes.length);
-  const river=new T.Mesh(new T.PlaneGeometry(9600,11000,1,1),new T.ShaderMaterial({
+  const river=new T.Mesh(new T.PlaneGeometry(9600,12000,1,120),new T.ShaderMaterial({
     uniforms:{
       time:{value:0},cloudTime:sky.material.uniforms.time,sun:{value:sunDirection},channelMask:{value:waterMask},
       origin:{value:new T.Vector2(originU,originV)},invPixelMeters:{value:1/pixelMeters},
@@ -862,7 +1026,9 @@ async function runWalkthrough(){
     vertexShader:`varying vec3 point;varying vec4 reflected;varying float riverFogDepth;uniform mat4 reflectionMatrix;
       void main(){
         point=(modelMatrix*vec4(position,1.)).xyz;
-        point.y=2.-point.z*.0027;
+        float downstream=max(0.,point.z-${downstreamGradeStart}.);
+        point.y=2.-point.z*${nearGrade}+${gradeReduction}*downstream*downstream
+          /(downstream+${gradeTransition}.);
         reflected=reflectionMatrix*vec4(point,1.);
         vec4 eyePoint=viewMatrix*vec4(point,1.);
         riverFogDepth=-eyePoint.z;
@@ -928,19 +1094,30 @@ async function runWalkthrough(){
         if(any(lessThan(uv,vec2(0.)))||any(greaterThan(uv,vec2(1.)))) discard;
         vec2 channel=texture2D(channelMask,vec2(uv.x,1.-uv.y)).rg;
         bool intake=inIntake(p);
-        if(channel.r<.54&&!intake) discard;
+        // Give the water a small overlap beneath the downstream bank mesh
+        // so the reprojection cannot expose a bright seam at the shoreline.
+        float shoreCutoff=mix(.54,.36,smoothstep(250.,610.,p.y));
+        if(channel.r<shoreCutoff&&!intake) discard;
         if(intake) channel.g=max(channel.g,.69);
 
         float footprint=max(length(dFdx(p)),length(dFdy(p)));
-        float flowScale=intake?.35:1.;
+        float reach=smoothstep(280.,650.,p.y);
+        float eastBraid=smoothstep(110.,370.,p.x)*smoothstep(1300.,1900.,p.y);
+        float centerSpeed=mix(.58,1.,smoothstep(.55,.90,channel.g));
+        float flowScale=intake?.35:mix(1.,centerSpeed*mix(1.16,.80,eastBraid),reach);
         // The side intake draws water across the river-facing gates, then
         // the approach basin bends it toward the covered main-canal inlet.
         float bend=smoothstep(97.,188.,p.y);
         vec2 inletDirection=normalize(mix(vec2(-1.,.23),vec2(-.16,1.),bend));
-        vec2 flowPoint=intake?vec2(dot(p,vec2(inletDirection.y,-inletDirection.x)),
-          dot(p,inletDirection)):p;
-        vec2 slope=waterSlope(flowPoint,footprint,flowScale)*mix(.45,1.,flowScale);
-        if(intake) slope=vec2(inletDirection.y,-inletDirection.x)*slope.x+inletDirection*slope.y;
+        // Follow the turn onto the floodplain and the eastward braid.
+        float westTurn=smoothstep(850.,1950.,p.y);
+        vec2 channelDirection=normalize(vec2(mix(mix(.40,-.51,westTurn),.58,eastBraid),1.));
+        vec2 direction=intake?inletDirection:normalize(mix(vec2(0.,1.),channelDirection,reach));
+        vec2 across=vec2(direction.y,-direction.x);
+        vec2 flowPoint=vec2(dot(p,across),dot(p,direction));
+        vec2 localSlope=waterSlope(flowPoint,footprint,flowScale)*mix(.45,1.,flowScale);
+        vec2 slope=across*localSlope.x+direction*localSlope.y;
+        vec2 driftDirection=mix(vec2(-.25,.88),direction*.92,reach);
         vec3 view=normalize(cameraPosition-point);
         float trailGlint=0.;
         for(int i=0;i<=${boatWakes.length};i++){
@@ -961,7 +1138,7 @@ async function runWalkthrough(){
           if(abs(acrossTrail)>2.6) continue;
 
           // Break up the disturbance with the river's surface flow.
-          vec2 drifting=p-time*flowScale*vec2(-.25,.88);
+          vec2 drifting=p-time*flowScale*driftDirection;
           float drift=noise(drifting*.32)-.5;
           float center=drift*(.29+along*.033);
           float lateral=acrossTrail-center;
@@ -976,14 +1153,17 @@ async function runWalkthrough(){
           slope+=strength*detail*(trail.zw*sin(wave)*.043+side*(breakup-.5)*.036);
           trailGlint=max(trailGlint,strength*(.58+.42*cos(wave)*detail));
         }
-        vec3 n=normalize(vec3(-slope.x,1.,.0027-slope.y));
+        float gradientRatio=${gradeTransition}./(max(0.,p.y-${downstreamGradeStart}.)+${gradeTransition}.);
+        float grade=${nearGrade}-${gradeReduction}*(1.-gradientRatio*gradientRatio);
+        vec3 n=normalize(vec3(-slope.x,1.,grade-slope.y));
         float viewNormal=clamp(dot(view,n),0.,1.);
         float fresnel=.021+.979*pow(1.-viewNormal,5.);
-        float current=noise((p-time*flowScale*vec2(-.25,.88))*vec2(.065,.034));
-        float sediment=noise((p-time*flowScale*vec2(-.24,1.02))*vec2(.22,.057)+current*.57);
+        float current=noise((p-time*flowScale*driftDirection)*vec2(.065,.034));
+        float sediment=noise((p-time*flowScale*driftDirection*1.12)*vec2(.22,.057)+current*.57);
         float shallow=1.-smoothstep(.49,.98,channel.g);
         vec3 deep=mix(vec3(.023,.083,.072),vec3(.049,.132,.109),current);
-        vec3 color=mix(deep,vec3(.212,.225,.147),shallow*.70);
+        vec3 gravelTint=mix(vec3(.212,.225,.147),vec3(.246,.241,.183),reach);
+        vec3 color=mix(deep,gravelTint,shallow*.70);
         color+=vec3(.052,.067,.042)*(sediment-.5)*.55;
         float brokenSurface=smoothstep(.035,.17,abs(slope.x+slope.y*.6));
         color+=vec3(.022,.036,.042)*brokenSurface*(1.-smoothstep(.1,.85,view.y));
@@ -1042,6 +1222,11 @@ async function runWalkthrough(){
     previousReflectionTime=cloudTime;
     previousReflectionPosition.copy(camera.position);
     previousReflectionRotation.copy(camera.quaternion);
+    const z=camera.position.z;
+    waterNormal.set(0,1,waterGrade(z)).normalize();
+    riverPlane.setFromNormalAndCoplanarPoint(waterNormal,waterPlanePoint.set(0,waterLevel(z),z));
+    reflectionClip.copy(riverPlane);
+    reflectionClip.constant-=.12;
     const distance=riverPlane.distanceToPoint(camera.position);
     reflectedOrigin.copy(camera.position).addScaledVector(waterNormal,-2*distance);
     camera.getWorldDirection(reflectedForward).reflect(waterNormal);
@@ -1118,6 +1303,14 @@ async function runWalkthrough(){
     }
     return [];
   });
+  function meadowGround(x,z){
+    const ground=sampleTerrainMesh(x,z);
+    const road=highways.nearest(x,z);
+    if(!ground||ground.y<waterLevel(z)+2||ground.rise>8||irrigation.contains(x,z)||
+      !road||road.distance<road.width+6||road.distance>57||
+      [[0,0],[-2,0],[2,0],[0,-2],[0,2]].some(([a,b])=>townContains(x+a,z+b))) return null;
+    return ground;
+  }
   const meadowCows=[];
   for(const [station,lateral] of [[-307,31],[-355,-49],[603,27],[685,-34],[757,36],[800,-43]]){
     const meadow=highways.trafficRoute.pose(station,lateral);
@@ -1125,21 +1318,23 @@ async function runWalkthrough(){
     let herdSize=0;
     for(const [dx,dz] of [[0,0],[6,4],[-7,5],[8,-7],[-5,-7],[0,10],[13,0],[-12,-3]]){
       const x=meadow.x+dx,z=meadow.z+dz;
-      const ground=sampleTerrainMesh(x,z);
-      const road=highways.nearest(x,z);
-      if(!ground||ground.y<waterLevel(z)+2||ground.rise>8||irrigation.contains(x,z)||
-        !road||road.distance<road.width+6||road.distance>57||
-        [[0,0],[-2,0],[2,0],[0,-2],[0,2]].some(([a,b])=>townContains(x+a,z+b))) continue;
+      const ground=meadowGround(x,z);
+      if(!ground) continue;
       const index=meadowCows.length;
-      meadowCows.push({x,y:ground.y,z,yaw:index*2.4});
+      const yaw=index*2.4;
+      const radius=1.95;
+      const loop=new T.EllipseCurve(x-Math.cos(yaw)*radius,z-Math.sin(yaw)*radius,
+        radius,radius,0,2*Math.PI,false,yaw);
+      const path=index%3===0&&loop.getSpacedPoints(20).every(p=>meadowGround(p.x,p.y))?loop:null;
+      meadowCows.push({x,y:ground.y,z,yaw,path});
       if(++herdSize>=4) break;
     }
   }
   const audio=createSceneAudio();
   const vehicleSounds=[];
   const activity=createBazarActivity({scene,roadPose:highways.roadPose,trafficRoute:highways.trafficRoute,
-    bridgeLength:xEnd-xStart,boatTrips,boatWakes,boatWakeStrengths,meadowCows,townContains,
-    stalls});
+    bridgeLength:xEnd-xStart,boatTrips,boatWakes,boatWakeStrengths,meadowCows,heightAt:meshHeight,townContains,
+    stalls:[]});
 
   function sail(dt,throttle,steering,boost){
     const desiredSpeed=throttle*(throttle<0?3.6:boost?craft.boost:craft.forward);
@@ -1211,7 +1406,7 @@ async function runWalkthrough(){
     const road=highways.nearest(x,z,supportsCar);
     const apron=highways.junctionHeight(x,z);
     if(!road||(apron===null&&road.distance>road.width+margin)) return null;
-    return {...road,y:apron??road.y-.015*Math.min(road.distance,road.width)};
+    return {...road,y:apron??road.surfaceY??(road.y-.015*Math.min(road.distance,road.width))};
   }
   const drive=createDrive({scene,roadAt:drivingRoad,buildingAt:townContains});
   const driveSpeed=$('#drive-speed');
@@ -1221,7 +1416,7 @@ async function runWalkthrough(){
     const apronHeight=irrigation.stairHeight(x,z)??highways.junctionHeight(x,z);
     if(apronHeight!==null) return apronHeight;
     const road=highways.nearest(x,z);
-    return road?road.y-.015*Math.min(road.distance,road.width):deckSurface(x,z);
+    return road?(road.surfaceY??(road.y-.015*Math.min(road.distance,road.width))):deckSurface(x,z);
   }
   function moveWalker(x,z){
     if(irrigation.stairHeight(x,z)!==null||highways.junctionHeight(x,z)!==null){
@@ -1385,7 +1580,7 @@ async function runWalkthrough(){
     if(mode!=='fly') setMode('fly');
     flightPosition.set(-191,83,103);
     camera.position.copy(flightPosition);
-    camera.lookAt(-341,6,142);
+    camera.lookAt(-336,7,127);
     yaw=camera.rotation.y;
     pitch=camera.rotation.x;
     keys.clear();
@@ -1395,6 +1590,15 @@ async function runWalkthrough(){
     flightPosition.set(-308,111,347);
     camera.position.copy(flightPosition);
     camera.lookAt(-421,6,492);
+    yaw=camera.rotation.y;
+    pitch=camera.rotation.x;
+    keys.clear();
+    canvas.focus({preventScroll:true});
+  });
+  $('#downstream-aerial').addEventListener('click',()=>{
+    flightPosition.set(-410,620,310);
+    camera.position.copy(flightPosition);
+    camera.lookAt(-220,-1,1570);
     yaw=camera.rotation.y;
     pitch=camera.rotation.x;
     keys.clear();
@@ -1497,6 +1701,7 @@ async function runWalkthrough(){
   let last=skyStart, stride=0;
   let shadowWidth=0;
   const shadowCenter=new T.Vector3();
+  const shadowRight=new T.Vector3(),shadowUp=new T.Vector3();
   function render(now){
     const frameTime=now-last;
     if(mobileQuality&&!document.hidden) mobileQuality.sample(now,frameTime);
@@ -1534,11 +1739,9 @@ async function runWalkthrough(){
         flightPosition.x=east*axisEast+south*axisSouth;
         flightPosition.z=-east*axisSouth+south*axisEast;
         const {x,z}=flightPosition;
-        const u=originU+(x*axisEast-z*axisSouth)/pixelMeters;
-        const v=originV+(x*axisSouth+z*axisEast)/pixelMeters;
         const bridgeFloor=x>xStart-36&&x<xEnd+36&&Math.abs(z)<7
           ? deckSurface(x,z) : -Infinity;
-        const floor=Math.max(bridgeFloor,ground(u,v,x,z),waterLevel(z))+4;
+        const floor=Math.max(bridgeFloor,meshHeight(x,z),waterLevel(z))+4;
         flightPosition.y=clamp(flightPosition.y+vertical*step,floor,1500);
         camera.position.copy(flightPosition);
         const altitude=Math.round(flightPosition.y-deck);
@@ -1567,17 +1770,32 @@ async function runWalkthrough(){
       camera.lookAt(narrow?-68:-106,32,0);
       camera.translateX(narrow?0:-48);
     }
+    // Keep useful depth-buffer precision across the full terrain in flight.
+    // At foot or boat level a close plane still allows near-interior views.
+    let near=.1;
+    if(mode==='fly'){
+      const altitude=camera.position.y-meshHeight(camera.position.x,camera.position.z);
+      near=T.MathUtils.lerp(1.15,7,T.MathUtils.smoothstep(altitude,18,160));
+    }
+    if(Math.abs(near-camera.near)>.05){
+      camera.near=near;
+      camera.updateProjectionMatrix();
+    }
     const width=mode==='drive'?78:mode==='walk'?44:310;
     if(width!==shadowWidth){
       Object.assign(sun.shadow.camera,{left:-width,right:width,top:width,bottom:-width});
       sun.shadow.camera.updateProjectionMatrix();
       shadowWidth=width;
     }
-    if(mode==='drive'){
-      shadowCenter.copy(drive.position);
-    }else if(mode==='walk'){
-      shadowCenter.set(Math.round(viewer.x/5)*5,walkingHeight(viewer.x,viewer.z),
-        Math.round(viewer.z/5)*5);
+    if(mode==='walk'||mode==='drive'){
+      shadowCenter.copy(mode==='drive'?drive.position:viewer);
+      shadowRight.crossVectors(up,sunDirection).normalize();
+      shadowUp.crossVectors(sunDirection,shadowRight).normalize();
+      const texel=2*width/sun.shadow.mapSize.x;
+      for(const axis of [shadowRight,shadowUp]){
+        const position=shadowCenter.dot(axis);
+        shadowCenter.addScaledVector(axis,Math.round(position/texel)*texel-position);
+      }
     }else{
       shadowCenter.set(-75,deck,0);
     }
