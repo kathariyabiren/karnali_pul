@@ -464,29 +464,47 @@ export async function buildApproaches({data,network,scene,start,end,grade,deckSu
   paved.polygonOffset=true;
   paved.polygonOffsetFactor=-1;
   paved.polygonOffsetUnits=-1;
-  // Give every part of the flat market merge a single asphalt face.
-  // The two aprons take priority, then the adjoining road triangles.
-  const marketCoverage=[];
-  function claimMarketPavement(polygon){
-    let pieces=[polygon];
-    for(const outline of marketCoverage){
-      pieces=pieces.flatMap(piece=>subtractOutline(piece,outline));
+  // Give each junction one asphalt surface. Fixed aprons have priority,
+  // followed by highway and street ribbons, then terrain-fitted pavement.
+  const junctionCoverage=new Map();
+  const bazarJunctions=junctions.filter(j=>j.inBazar);
+  function nearBazarJunction(x,z){
+    return bazarJunctions.some(j=>Math.abs(x-j.x)<16&&Math.abs(z-j.z)<16);
+  }
+  function* pavementCells(points,size){
+    const xs=points.map(p=>p.x),zs=points.map(p=>p.z);
+    for(let x=Math.floor(Math.min(...xs)/size);x<=Math.floor(Math.max(...xs)/size);x++){
+      for(let z=Math.floor(Math.min(...zs)/size);z<=Math.floor(Math.max(...zs)/size);z++){
+        yield x+','+z;
+      }
     }
+  }
+  function claimJunctionPavement(polygon){
     const footprint=convexOutline([...polygon]);
-    if(footprint.length>=3) marketCoverage.push(footprint);
+    if(footprint.length<3||polygonArea(footprint)<1e-6) return [];
+    const cells=[...pavementCells(footprint,12)];
+    const nearby=new Set(cells.flatMap(key=>junctionCoverage.get(key)??[]));
+    let pieces=[polygon];
+    for(const outline of nearby){
+      pieces=pieces.flatMap(piece=>subtractOutline(piece,outline));
+      if(!pieces.length) break;
+    }
+    for(const key of cells){
+      if(!junctionCoverage.has(key)) junctionCoverage.set(key,[]);
+      junctionCoverage.get(key).push(footprint);
+    }
     return pieces;
   }
-  function clipMarketTriangles(vertices,indices){
+  function clipJunctionTriangles(vertices,indices){
     const visible=[];
     for(let i=0;i<indices.length;i+=3){
       const corners=[indices[i],indices[i+1],indices[i+2]];
-      if(!corners.some(index=>marketBlend(vertices[index*3],vertices[index*3+2])>.995&&
-        Math.abs(vertices[index*3+1]-marketGrade)<.015)){
+      if(!corners.some(index=>nearBazarJunction(vertices[index*3],vertices[index*3+2]))){
         visible.push(...corners);
         continue;
       }
       const triangle=corners.map(index=>({x:vertices[index*3],y:vertices[index*3+1],z:vertices[index*3+2]}));
-      const pieces=claimMarketPavement(triangle);
+      const pieces=claimJunctionPavement(triangle);
       if(pieces.length===1&&pieces[0]===triangle){
         visible.push(...corners);
         continue;
@@ -501,7 +519,7 @@ export async function buildApproaches({data,network,scene,start,end,grade,deckSu
   }
   for(const junction of junctions){
     if(!junction.apron||junction.terrainApron) continue;
-    const pieces=junction.marketApron?claimMarketPavement(junction.apron):[junction.apron];
+    const pieces=junction.inBazar?claimJunctionPavement(junction.apron):[junction.apron];
     for(const piece of pieces){
       const outline=piece.map(({x,z})=>new T.Vector2(x,-z));
       const geometry=new T.ShapeGeometry(new T.Shape(outline));
@@ -590,7 +608,7 @@ export async function buildApproaches({data,network,scene,start,end,grade,deckSu
   }
 
   for(const {paths,surface,inner,outer,lift} of roadBatches.values()){
-    addRibbon(paths,surface,scene,inner,outer,lift,surface===paved&&marketGrade!==undefined?clipMarketTriangles:undefined);
+    addRibbon(paths,surface,scene,inner,outer,lift,surface===paved?clipJunctionTriangles:undefined);
   }
   if(bridgeFaces.length){
     const geometry=new T.BufferGeometry();
@@ -656,14 +674,6 @@ export async function buildApproaches({data,network,scene,start,end,grade,deckSu
   const pavement=new Map();
   const bucketSize=24;
   let minPavedX=Infinity,maxPavedX=-Infinity,minPavedZ=Infinity,maxPavedZ=-Infinity;
-  function* buckets(points){
-    const xs=points.map(p=>p.x),zs=points.map(p=>p.z);
-    for(let x=Math.floor(Math.min(...xs)/bucketSize);x<=Math.floor(Math.max(...xs)/bucketSize);x++){
-      for(let z=Math.floor(Math.min(...zs)/bucketSize);z<=Math.floor(Math.max(...zs)/bucketSize);z++){
-        yield x+','+z;
-      }
-    }
-  }
   function register(outline){
     if(outline.length<3) return;
     for(const {x,z} of outline){
@@ -672,7 +682,7 @@ export async function buildApproaches({data,network,scene,start,end,grade,deckSu
       minPavedZ=Math.min(minPavedZ,z);
       maxPavedZ=Math.max(maxPavedZ,z);
     }
-    for(const key of buckets(outline)){
+    for(const key of pavementCells(outline,bucketSize)){
       if(!pavement.has(key)) pavement.set(key,[]);
       pavement.get(key).push(outline);
     }
@@ -688,7 +698,7 @@ export async function buildApproaches({data,network,scene,start,end,grade,deckSu
   for(const {apron,inBazar} of junctions) if(apron&&inBazar) register(apron);
 
   function subtractOutline(points,outline){
-    if(outline.reduce((poly,a,i)=>clipEdge(poly,a,outline[(i+1)%outline.length],1),points).length<3) return [points];
+    if(polygonArea(outline.reduce((poly,a,i)=>clipEdge(poly,a,outline[(i+1)%outline.length],1),points))<1e-6) return [points];
     const pieces=[];
     for(let i=0;i<outline.length&&points.length>=3;i++){
       const a=outline[i],b=outline[(i+1)%outline.length];
@@ -700,7 +710,7 @@ export async function buildApproaches({data,network,scene,start,end,grade,deckSu
   }
   function outsidePavement(polygon){
     const overlaps=new Set();
-    for(const key of buckets(polygon)){
+    for(const key of pavementCells(polygon,bucketSize)){
       for(const outline of pavement.get(key)??[]) overlaps.add(outline);
     }
     let pieces=[polygon];
@@ -858,7 +868,9 @@ export async function buildApproaches({data,network,scene,start,end,grade,deckSu
     const roadVertices=[],shoulderVertices=[],fillVertices=[];
     function stamp(outline,buffer,elevation){
       if(outline.length<3) return;
-      const patches=buffer===roadVertices?[outline]:outsidePavement(outline);
+      const patches=buffer===roadVertices?
+        (outline.some(p=>nearBazarJunction(p.x,p.z))?
+          claimJunctionPavement(outline):[outline]):outsidePavement(outline);
       for(const patch of patches){
         for(const triangle of trianglesOver(patch)){
           const polygon=triangle.reduce((points,a,i)=>
@@ -870,6 +882,9 @@ export async function buildApproaches({data,network,scene,start,end,grade,deckSu
           }
         }
       }
+    }
+    for(const {apron,terrainApron} of junctions){
+      if(terrainApron&&apron) stamp(apron,roadVertices,connectorSurface);
     }
     for(const path of sideStreets){
       if(!path[0].bazarConnector) continue;
@@ -899,9 +914,6 @@ export async function buildApproaches({data,network,scene,start,end,grade,deckSu
           }
         }
       }
-    }
-    for(const {apron,terrainApron} of junctions){
-      if(terrainApron&&apron) stamp(apron,roadVertices,connectorSurface);
     }
     for(const [vertices,surface,name] of [[roadVertices,paved,'Terrain-fitted Bazar pavement'],
       [shoulderVertices,shoulder,'Terrain-fitted Bazar shoulders'],

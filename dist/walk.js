@@ -7,7 +7,7 @@ import {addCloudShadows,addTerrainDetail,cloudShadowSource,createSkyMaterial} fr
 import {addVegetation} from './vegetation.js?v=downstream-canopy';
 import {createBoat,raftLength,raftWidth} from './boat.js?v=blue-rd365xl';
 import {createBoat as createMotorboat} from './motorboat.js';
-import {addPavementDetail,buildApproaches,setPavementUV} from './approaches.js?v=market-junction-single-surface';
+import {addPavementDetail,buildApproaches,setPavementUV} from './approaches.js?v=bazar-junction-surfaces';
 import {createBazarActivity} from './bazar-activity.js?v=scene-refinement';
 import {buildChisapani} from './town.js?v=flush-storefronts';
 import {createIrrigationIntake} from './irrigation.js?v=seam-overlap';
@@ -125,6 +125,8 @@ const rail = material(0xb4b1aa,{metalness:.43,roughness:.46});
 const stay = material(0xa6a6a0,{metalness:.25});
 const joint = material(0x504d45);
 const towerSeam = material(0x6b8477);
+const towerSplice = material(0xaabf97,{metalness:.19,roughness:.67});
+const towerFastener = material(0x97af88,{metalness:.23,roughness:.62});
 const marker = material(0xb45634);
 const markerShape = new T.SphereGeometry(1,10,7);
 const lamp = material(0x676d64);
@@ -434,6 +436,41 @@ function taperedBox(stations,side){
 function towerOffset(height){
   return height<91?7.42-.0244*height:5.1996-.01275*(height-91);
 }
+// Splice locations and bolt spacing are visual estimates. The inspection
+// photos document tower panel joints and splice plates under the crossbeams.
+function addTowerSplice(center,horizontal,normal,width){
+  const across=new T.Vector3().crossVectors(horizontal,normal);
+  const rotation=new T.Quaternion().setFromRotationMatrix(new T.Matrix4().makeBasis(horizontal,normal,across));
+  const plate=center.clone().addScaledVector(normal,.010);
+  piece(cube,towerSplice,plate.x,plate.y,plate.z,width,.030,.61,rotation);
+  const columns=Math.max(2,Math.round(width/.24));
+  for(const row of [-.22,-.09,.09,.22]){
+    for(let column=0;column<columns;column++){
+      const offset=(column/(columns-1)-.5)*(width-.20);
+      const head=center.clone().addScaledVector(normal,.047)
+        .addScaledVector(horizontal,offset).addScaledVector(across,row);
+      piece(hexNut,towerFastener,head.x,head.y,head.z,.043,.045,.043,rotation);
+    }
+  }
+}
+
+function detailTowerLeg(stations,side){
+  for(let height=10;height<=80;height+=10){
+    const upper=stations.findIndex(station=>station[0]>height);
+    const [low,high]=stations.slice(upper-1,upper+1);
+    const span=high[0]-low[0],t=(height-low[0])/span;
+    const [center,length,width]=low.slice(1).map((value,i)=>T.MathUtils.lerp(value,high[i+1],t));
+    for(const face of [-1,1]){
+      const xSlope=face*(high[2]-low[2])/(2*span);
+      addTowerSplice(new T.Vector3(face*length/2,deck+height,side*center),new T.Vector3(0,0,1),
+        new T.Vector3(face,-face*xSlope,0).normalize(),width-.16);
+      if(face===-side&&height===40) continue; // Lower crossbeam intersection.
+      const zSlope=(side*(high[1]-low[1])+face*(high[3]-low[3])/2)/span;
+      addTowerSplice(new T.Vector3(0,deck+height,side*center+face*width/2),new T.Vector3(1,0,0),
+        new T.Vector3(0,-face*zSlope,face).normalize(),length-.16);
+    }
+  }
+}
 for(const side of [-1,1]){
   const edge=side*trussOffset;
   const walkRail=side*pedestrianRail, roadRail=side*trafficRail;
@@ -467,9 +504,7 @@ for(const side of [-1,1]){
     [120,towerOffset(120),5.80,3.21]
   ];
   taperedBox(stations,side);
-  for(let h=10;h<119;h+=10){
-    box(towerSeam,0,deck+h,side*(towerOffset(h)+1.7),h>=92?6.36:3.68,.038,.045);
-  }
+  detailTowerLeg(stations,side);
 
   for(const [index,[x,pinStation,pinElevation,towerStation,towerElevation]] of staySchedule.entries()){
     const pin=new T.Vector3(pinStation-cableTowerStation,pinElevation-cableElevationDatum,edge);
@@ -536,6 +571,10 @@ for(let x=155;x<=175;x+=5){
 for(const [top,bottom,length] of [[91.5,87.0,3.55],[45.7,39.7,3.78]]){
   const height=(top+bottom)/2;
   box(steel,0,deck+height,0,length,top-bottom,towerOffset(height)*2);
+  for(const side of [-1,1]){
+    addTowerSplice(new T.Vector3(0,deck+bottom,side*(towerOffset(height)-2.25)),
+      new T.Vector3(1,0,0),new T.Vector3(0,-1,0),length-.18);
+  }
 }
 const upperTie=-.62, lowerTie=-3.29;
 box(steel,0,deck+upperTie,0,3.55,.46,towerOffset(upperTie)*2);
