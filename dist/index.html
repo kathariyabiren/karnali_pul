@@ -33,7 +33,7 @@
   <div class="route-title"><span>BRIDGE ROUTE</span><span id="distance">0 / 500 m</span></div>
   <div class="track"><i id="position"></i></div>
   <div class="stops">
-    <button data-stop="0">Kailali</button><button data-stop="1">River</button><button data-stop="2">Tower</button><button data-stop="3">Bardiya</button>
+    <button data-stop="0">Kailali</button><button data-stop="1">River</button><button data-stop="6">Downstream</button><button data-stop="2">Tower</button><button data-stop="3">Bardiya</button>
   </div>
   <div class="stops approach-stops">
     <button data-stop="4">Chisapani Bazar</button><button data-stop="5">Mahendra Highway</button><button type="button" data-intake-view>Irrigation intake</button>
@@ -89,7 +89,7 @@
   if (location.protocol === 'file:') {
     showStartupError('Open the game through a local web server. See the README for the launch command.');
   } else {
-    import('./walk.js?v=civic-map-data').catch(error => {
+    import('./walk.js?v=downstream-boats-and-daura').catch(error => {
       console.error(error);
       const detail = error instanceof Error ? error.message : 'A required game file failed to load.';
       showStartupError(`The 3D scene could not load. ${detail}`);

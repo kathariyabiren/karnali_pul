@@ -1,10 +1,11 @@
 import * as T from 'three';
+import {monitorMobileQuality} from './mobile-quality.js';
 import {addCloudShadows,addTerrainDetail,cloudShadowSource,createSkyMaterial} from './landscape.js?v=time-of-day';
 import {addVegetation} from './vegetation.js?v=simple-bazar-trees';
 import {createBoat,raftLength,raftWidth} from './boat.js?v=blue-rd365xl';
 import {createBoat as createMotorboat} from './motorboat.js';
 import {addPavementDetail,buildApproaches,setPavementUV} from './approaches.js?v=bridge-traffic';
-import {createBazarActivity} from './bazar-activity.js?v=bazar-bags-and-services';
+import {createBazarActivity} from './bazar-activity.js?v=daura-suruwal';
 import {buildChisapani} from './town.js?v=civic-map-data';
 import {createIrrigationIntake} from './irrigation.js';
 
@@ -898,11 +899,13 @@ async function runWalkthrough(){
   const previousReflectionPosition=new T.Vector3(Infinity,Infinity,Infinity);
   const previousReflectionRotation=new T.Quaternion();
   let previousReflectionTime=-Infinity;
+  let reflectionInterval=0,reflectionQuality=1;
   timeSelect.addEventListener('change',()=>{previousReflectionTime=-Infinity;});
   function renderReflection(){
     const cloudTime=sky.material.uniforms.time.value;
-    if(cloudTime-previousReflectionTime<.28&&previousReflectionPosition.equals(camera.position)
-      &&previousReflectionRotation.equals(camera.quaternion)) return;
+    const age=cloudTime-previousReflectionTime;
+    if(age<reflectionInterval||(age<.28&&previousReflectionPosition.equals(camera.position)
+      &&previousReflectionRotation.equals(camera.quaternion))) return;
     previousReflectionTime=cloudTime;
     previousReflectionPosition.copy(camera.position);
     previousReflectionRotation.copy(camera.quaternion);
@@ -958,10 +961,11 @@ async function runWalkthrough(){
       &&canNavigate(x+fz*side,z-fx*side)&&canNavigate(x-fz*side,z+fx*side);
   }
   const boatTrips=[
-    {raft:true,x:-203,z:52,width:26,length:102,speed:2.2,phase:.78},
-    {raft:false,x:-146,z:-20,width:25,length:109,speed:4.1,phase:.64},
-    {raft:true,x:-256,z:-37,width:14,length:31,speed:1.9,phase:.83}
-  ].flatMap(({raft,x,z,width,length,speed,phase})=>{
+    {raft:true,x:-203,z:52,width:26,length:102,speed:2.2,phases:[.78]},
+    {raft:false,x:-146,z:-20,width:25,length:109,speed:4.1,phases:[.64]},
+    {raft:true,x:-256,z:-37,width:14,length:31,speed:1.9,phases:[.83,.15]},
+    {raft:true,x:-200,z:85,width:20,length:45,speed:2.1,phases:[.10,.59]}
+  ].flatMap(({raft,x,z,width,length,speed,phases})=>{
     const vessel=boats[raft?'raft':'motorboat'];
     const hull=raft?createBoat:createMotorboat;
     // Check each loop against the same shore and obstacles used by the player.
@@ -974,7 +978,8 @@ async function runWalkthrough(){
       if(clear){
         const seats=raft?[{x:.30,y:.31,z:-.49,side:1},{x:-.30,y:.31,z:.50,side:-1}]:
           [{x:-.38,y:.30,z:-1.05},{x:.39,y:.30,z:.61},{x:.23,y:.30,z:1.92}];
-        return [{raft,path,length:path.getLength(),speed,phase,waterLevel,createHull:hull,seats}];
+        const trip={raft,path,length:path.getLength(),speed,waterLevel,createHull:hull,seats};
+        return phases.map(phase=>({...trip,phase}));
       }
     }
     return [];
@@ -1042,7 +1047,8 @@ async function runWalkthrough(){
     {x:-151,z:-4.35,yaw:.66,pitch:-.30},
     {x:-21,z:0,yaw:-Math.PI/2,pitch:.65},
     {x:171,z:0,yaw:Math.PI/2,pitch:.07},
-    highways.townStop,highways.eastStop
+    highways.townStop,highways.eastStop,
+    {x:-194,z:4.35,yaw:Math.PI-.08,pitch:-.37}
   ];
   const keys=new Set();
   const movementKeys=['KeyW','KeyA','KeyS','KeyD','ArrowUp','ArrowDown','ArrowLeft','ArrowRight','ShiftLeft','ShiftRight'];
@@ -1262,12 +1268,30 @@ async function runWalkthrough(){
     camera.fov=innerWidth<620?72:61;
     camera.updateProjectionMatrix();
     renderer.setSize(innerWidth,innerHeight);
-    const reflectionScale=Math.min(.45,640/Math.max(innerWidth,innerHeight));
+    const reflectionScale=Math.min(.45,640/Math.max(innerWidth,innerHeight))*reflectionQuality;
     previousReflectionPosition.set(Infinity,Infinity,Infinity);
     reflectionTarget.setSize(
       Math.max(1,Math.round(innerWidth*reflectionScale)),
       Math.max(1,Math.round(innerHeight*reflectionScale))
     );
+  }
+  const phone=touchDevice&&matchMedia('(hover: none)').matches&&
+    (navigator.userAgentData?.mobile||Math.min(screen.width,screen.height)<=600);
+  const mobileQuality=phone?monitorMobileQuality(settings=>{
+    renderer.setPixelRatio(Math.min(devicePixelRatio,settings.pixelRatio));
+    sun.shadow.mapSize.set(settings.shadowSize,settings.shadowSize);
+    sun.shadow.map?.dispose();
+    sun.shadow.map=null;
+    reflectionQuality=settings.reflectionScale;
+    reflectionInterval=settings.reflectionInterval;
+    previousReflectionTime=-Infinity;
+    resize();
+  }):null;
+  if(mobileQuality){
+    const resetQualitySample=()=>mobileQuality.reset(performance.now());
+    document.addEventListener('visibilitychange',resetQualitySample);
+    window.addEventListener('resize',resetQualitySample);
+    resetQualitySample();
   }
   window.addEventListener('resize',resize);
   resize();
@@ -1278,7 +1302,9 @@ async function runWalkthrough(){
   let shadowWidth=0;
   const shadowCenter=new T.Vector3();
   function render(now){
-    const dt=Math.min(.05,(now-last)/1000);
+    const frameTime=now-last;
+    if(mobileQuality&&!document.hidden) mobileQuality.sample(now,frameTime);
+    const dt=Math.min(.05,frameTime/1000);
     last=now;
     if(!motion.matches) elapsed+=dt;
     // Cloud drift is world motion and should stay visible when camera

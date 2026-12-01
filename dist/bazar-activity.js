@@ -75,6 +75,13 @@ const skirt=skirtProfile([[.252,.105],[.257,.15],[.247,.31],[.216,.58],[.17,.80]
 const skirtHem=skirtProfile([[.255,.112],[.260,.151],[.258,.179]]);
 const waistSash=skirtProfile([[.160,.887],[.154,.936],[.150,.966]]);
 
+const suruwalLeg=new T.CylinderGeometry(.5,.31,1,10);
+const dauraColors=[
+  [0xd8c9b6,0xb7b0a0,0x958376],
+  [0xb3bdc1,0xddd8c6,0x788e96],
+  [0xc3b3a0,0xada79d,0x83776b]
+];
+
 function sariDrape(from,to){
   const rows=[
     [.114,.923,.115,.094],[.032,1.079,.130,.119],[-.069,1.236,.132,.132],
@@ -134,10 +141,11 @@ function makePerson(index,{woman=false,helmet=false,detailed=false,topi=false,ou
   const scarves=[0xd0a665,0xb5bb93,0xaa6363,0x8fbbb6];
   const skinTones=[0xb17d58,0x875639,0xc08861,0x9c6243];
   const sari=outfit==='sari';
+  const daura=outfit==='daura suruwal';
   const palettes=sari
     ? [[0xa0393e,0xb64e57,0xddad63],[0x246c70,0x298887,0xe6b27f],[0x603b76,0x8a5191,0xe2aa75]]
     : [[0x9d3b45,0x363c68,0xbd8555],[0x356454,0x81383f,0xc99463],[0x935a47,0x534c76,0xd1a66c]];
-  const [blouse,wrap,border]=palettes[Math.floor(index/3)%palettes.length];
+  const [blouse,wrap,border]=(daura?dauraColors:palettes)[Math.floor(index/3)%palettes.length];
   const shirt=outfit?blouse:tops[(index+Math.floor(index/6))%tops.length];
   const pants=trousers[Math.floor(index/3)%trousers.length];
   const skin=skinTones[(index+Math.floor(index/4))%skinTones.length];
@@ -150,7 +158,15 @@ function makePerson(index,{woman=false,helmet=false,detailed=false,topi=false,ou
   person.name=detailed?'Detailed person':'Simple person';
   person.userData.outfit=outfit;
   piece(person,shirt,0,tunic?1.105:1.17,0,woman?.31:.34,tunic?.61:.48,.23,clothing);
-  if(outfit){
+  if(daura){
+    piece(person,shirt,0,.84,0,.34,.34,.24,clothing);
+    piece(person,shirt,0,1.398,0,.103,.055,.100,clothing);
+    piece(person,border,.095,1.14,.117,.016,.47,.025,roundedBox).rotation.z=.32;
+    for(const [x,y] of [[.137,1.21],[.168,1.001]]){
+      piece(person,border,x,y,.122,.064,.014,.021,roundedBox);
+    }
+    piece(person,border,0,.685,0,.338,.030,.242,clothing);
+  }else if(outfit){
     piece(person,wrap,0,0,0,1,1,1,skirt);
     piece(person,border,0,0,0,1,1,1,skirtHem);
     if(sari){
@@ -193,7 +209,7 @@ function makePerson(index,{woman=false,helmet=false,detailed=false,topi=false,ou
     }
     if(helmet){
       piece(person,0x232f35,0,1.561,.087,.091,.025,.044,roundForm);
-    }else{
+    }else if(!daura){
       const collar=piece(person,tunic?0xc1a780:0x454442,0,1.376,.099,.131,.048,.019,roundedBox);
       collar.rotation.x=-.2;
       if(!tunic&&!outfit) piece(person,shirt,0,1.21,.117,.016,.25,.008,roundedBox);
@@ -204,7 +220,7 @@ function makePerson(index,{woman=false,helmet=false,detailed=false,topi=false,ou
     const arm=new T.Group();
     arm.position.set(side*shoulder,1.35,0);
     person.add(arm);
-    if(outfit){
+    if(outfit&&!daura){
       piece(arm,shirt,0,-.074,0,.10,.18,.102,clothing);
       piece(arm,skin,0,-.226,.004,.036,.124,.037,face);
     }else if(detailed){
@@ -215,7 +231,8 @@ function makePerson(index,{woman=false,helmet=false,detailed=false,topi=false,ou
     const leg=new T.Group();
     leg.position.set(side*.087,.84,0);
     person.add(leg);
-    if(outfit) piece(leg,skin,0,-.681,0,.086,.20,.098,clothing);
+    if(daura) piece(leg,wrap,0,-.37,0,.151,.74,.165,suruwalLeg);
+    else if(outfit) piece(leg,skin,0,-.681,0,.086,.20,.098,clothing);
     else piece(leg,pants,0,-.37,0,.133,.74,.15,clothing);
     piece(leg,0x302d2a,0,-.78,.052,.142,.11,.24,clothing);
     const bag=carryBag&&side===(index%2?1:-1)?shoppingBag(index,arm,side):null;
@@ -478,6 +495,8 @@ export function createBazarActivity({scene,roadPose,trafficRoute,bridgeLength,bo
       if(woman){
         if(onBridge&&route.section%2===0&&n===0) outfit=route.section%4===0?'sari':'guniyu choli';
         if(!onBridge&&index%9===2) outfit=index%2===0?'sari':'guniyu choli';
+      }else if((onBridge&&topi)||(!onBridge&&index%17===2)){
+        outfit='daura suruwal';
       }
       const cycle=onBridge?[.10,.38,.65,.93][n]:(n+.32)/route.count;
       walkers.push({route,index,woman,topi,outfit,carryBag:index%8===1,side:n%2?1:-1,
@@ -491,7 +510,7 @@ export function createBazarActivity({scene,roadPose,trafficRoute,bridgeLength,bo
   const boatPose={x:0,y:0,z:0};
   const vendors=stalls.slice(0,14).map((pose,index)=>({
     pose,index:index+2,woman:index%2===0,topi:index===1||index===9,
-    outfit:index===0||index===8?'sari':index===2?'guniyu choli':null
+    outfit:index===0||index===8?'sari':index===2?'guniyu choli':index===1||index===5?'daura suruwal':null
   }));
   const frustum=new T.Frustum();
   const viewProjection=new T.Matrix4();
