@@ -634,23 +634,21 @@ export async function buildApproaches({data,network,scene,start,end,grade,deckSu
     ctx.fillText(english,384,204,690);
     const lettering=new T.CanvasTexture(board);
     lettering.colorSpace=T.SRGBColorSpace;
+    lettering.anisotropy=8;
     return new T.MeshStandardMaterial({map:lettering,roughness:.93});
   }
   const postMaterial=new T.MeshStandardMaterial({color:0x888b79,roughness:.9});
-  const boardFace=new T.PlaneGeometry(3.2,1.07);
-  const boardBody=new T.BoxGeometry(3.2,1.07,.07);
-  function addBoard(path,distance,faceMaterial){
+  const boardBody=new T.BoxGeometry(3.2,1.07,.11);
+  function addBoard(path,distance,faceMaterial,label){
     const point=path.find(p=>p.distance>=distance);
     const sign=new T.Group();
-    for(const side of [-1,1]){
-      const face=new T.Mesh(boardFace,faceMaterial);
-      face.position.set(0,2.35,side*.038);
-      face.rotation.y=side<0?Math.PI:0;
-      sign.add(face);
-    }
-    const back=new T.Mesh(boardBody,postMaterial);
-    back.position.y=2.35;
-    sign.add(back);
+    sign.name=label;
+    // Texture the front and back of the solid panel directly.
+    const panel=new T.Mesh(boardBody,[
+      postMaterial,postMaterial,postMaterial,postMaterial,faceMaterial,faceMaterial
+    ]);
+    panel.position.y=2.35;
+    sign.add(panel);
     const x=point.x+point.nx*5.7,z=point.z+point.nz*5.7;
     const base=Math.min(-.85,sampleHeight(x,z)-point.y-.2);
     const top=2.31;
@@ -664,10 +662,10 @@ export async function buildApproaches({data,network,scene,start,end,grade,deckSu
     sign.rotation.y=Math.atan2(point.nz,-point.nx);
     scene.add(sign);
   }
-  addBoard(west,105,signMaterial(bazarLabel,'Chisapani Bazar'));
+  addBoard(west,105,signMaterial(bazarLabel,'Chisapani Bazar'),'Chisapani Bazar sign');
   const bridgeSign=signMaterial(bridgeLabel,'Karanali Bridge');
-  addBoard(west,12,bridgeSign);
-  addBoard(east,12,bridgeSign);
+  addBoard(west,12,bridgeSign,'West bridge sign');
+  addBoard(east,12,bridgeSign,'East bridge sign');
 
   // Use the actual pavement outlines to keep banks from covering streets
   // as they converge. Bucket the outlines so distant terrain is skipped.
