@@ -1,5 +1,5 @@
 import * as T from 'three';
-import {buildMainCanal,openCanalOutlines} from './main-canal.js?v=mapped-reaches';
+import {buildMainCanal,openCanalOutlines} from './main-canal.js?v=canal-elevations';
 
 // OpenStreetMap ways 506335408–506335411 in bridge-local metres.
 const mouth=[-315.75,80.04], riverEnd=[-303.29,165.12];
@@ -224,7 +224,9 @@ export function createIrrigationIntake({scene,terrain,groundHeight,riverLevel,cl
     const cap=Math.max(deckY+.36,groundHeight(x,z)+.18);
     beam(a,b,(cap+level-2)/2,2.5,cap-level+2,concrete);
   }
-  buildMainCanal({group,level,groundHeight,concrete,wetConcrete,clock,
+  // Figure 5 in the 2016 hydraulic study puts the conveyance level about
+  // 1.35 m below the river boundary. The change is inside the covered reach.
+  buildMainCanal({group,level:level-1.35,groundHeight,concrete,wetConcrete,clock,
     terrainMap:terrain.map,terrainUV});
   return {contains,footprintShader};
 }

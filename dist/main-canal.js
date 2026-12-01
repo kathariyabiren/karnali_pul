@@ -3,10 +3,11 @@ import {mainCanal} from './map/irrigation-alignment.js';
 
 const corridorHalfWidth=24;
 const crestHalfWidth=9.2;
-const waterHalfWidth=8.1;
 const bedHalfWidth=5.6;
 const waterDepth=2.55;
-const freeboard=.85;
+const liningHeight=4;
+const freeboard=liningHeight-waterDepth;
+const waterHalfWidth=T.MathUtils.lerp(bedHalfWidth,crestHalfWidth,waterDepth/liningHeight);
 const grade=.00045;
 
 let chainage=0;

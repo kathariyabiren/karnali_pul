@@ -1,4 +1,5 @@
 import * as T from 'three';
+import {canalTerrainOffsets,canalTerrainRows,canalTerrainSpacing,canalTerrainStart} from './map/canal-elevation.js';
 import {monitorMobileQuality} from './mobile-quality.js';
 import {addCloudShadows,addTerrainDetail,cloudShadowSource,createSkyMaterial} from './landscape.js?v=mountain-surface';
 import {addVegetation} from './vegetation.js?v=simple-bazar-trees';
@@ -7,7 +8,7 @@ import {createBoat as createMotorboat} from './motorboat.js';
 import {addPavementDetail,buildApproaches,setPavementUV} from './approaches.js?v=bridge-traffic';
 import {createBazarActivity} from './bazar-activity.js?v=triple-crowds';
 import {buildChisapani} from './town.js?v=civic-map-data';
-import {createIrrigationIntake} from './irrigation.js?v=main-canal';
+import {createIrrigationIntake} from './irrigation.js?v=canal-elevations';
 
 const $ = selector => document.querySelector(selector);
 const scene = new T.Scene();
@@ -618,9 +619,27 @@ async function runWalkthrough(){
       T.MathUtils.lerp(sample(i,j),sample(i+1,j),column-i),
       T.MathUtils.lerp(sample(i,j+1),sample(i+1,j+1),column-i),row-j)-196;
   }
+  function canalGround(x,z,original){
+    const row=(z-canalTerrainStart)/canalTerrainSpacing;
+    if(row<=0||row>=canalTerrainRows.length-1) return original;
+    const index=Math.floor(row), t=row-index;
+    const a=canalTerrainRows[index], b=canalTerrainRows[index+1];
+    const offset=x-T.MathUtils.lerp(a[0],b[0],t);
+    const edge=canalTerrainOffsets.at(-1);
+    if(Math.abs(offset)>=edge) return original;
+    const column=(offset-canalTerrainOffsets[0])/(canalTerrainOffsets[1]-canalTerrainOffsets[0]);
+    const i=1+Math.floor(column), f=column-Math.floor(column);
+    const measured=T.MathUtils.lerp(T.MathUtils.lerp(a[i],a[i+1],f),
+      T.MathUtils.lerp(b[i],b[i+1],f),t)-196;
+    const across=1-T.MathUtils.smoothstep(Math.abs(offset),48,edge);
+    const along=T.MathUtils.smoothstep(z,250,314)*(1-T.MathUtils.smoothstep(z,2960,3030));
+    return T.MathUtils.lerp(original,measured,across*along);
+  }
   function ground(u,v,x,z){
-    const y=elevation(u,v);
+    const dem=elevation(u,v);
     const wet=maskPixels[pixelIndex(u,v)]/255;
+    const y=wet<.20?T.MathUtils.lerp(dem,canalGround(x,z,dem),
+      1-T.MathUtils.smoothstep(wet,.03,.20)):dem;
     const riverY=waterLevel(z);
     const channel=T.MathUtils.lerp(y,Math.min(y,riverY-1.8),wet);
     // Keep the tower on a low gravel bar. Taper the cut into the natural

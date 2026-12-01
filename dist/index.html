@@ -89,7 +89,7 @@
     <button id="overview" type="button">Bridge overview</button>
   </div>
 </footer>
-<div id="credits"><a href="https://cloudless.eox.at/">EOxCloudless · Copernicus Sentinel 2024</a> <span>·</span> <a href="https://registry.opendata.aws/terrain-tiles/">Mapzen elevation</a> <span>·</span> <a href="https://www.openstreetmap.org/copyright">© OpenStreetMap contributors</a></div>
+<div id="credits"><a href="https://cloudless.eox.at/">EOxCloudless · Copernicus Sentinel 2024</a> <span>·</span> <a href="https://registry.opendata.aws/terrain-tiles/">Mapzen elevation</a> <span>·</span> <a href="https://doi.org/10.5270/ESA-c5d3d65" title="Produced using Copernicus WorldDEM-30 © DLR e.V. 2010-2014 and © Airbus Defence and Space GmbH 2014-2018 provided under COPERNICUS by the European Union and ESA; all rights reserved.">Copernicus DEM</a> <span>·</span> <a href="https://www.openstreetmap.org/copyright">© OpenStreetMap contributors</a></div>
 <p id="error" role="alert" hidden></p>
 <script type="importmap">{"imports":{"three":"./vendor/three.module.js"}}</script>
 <script type="module">
@@ -103,7 +103,7 @@
   if (location.protocol === 'file:') {
     showStartupError('Open the game through a local web server. See the README for the launch command.');
   } else {
-    import('./walk.js?v=mapped-irrigation').catch(error => {
+    import('./walk.js?v=canal-elevations').catch(error => {
       console.error(error);
       const detail = error instanceof Error ? error.message : 'A required game file failed to load.';
       showStartupError(`The 3D scene could not load. ${detail}`);
