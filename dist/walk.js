@@ -5,11 +5,11 @@ import {createSceneAudio} from './scene-audio.js?v=first-person-drive';
 import {createTouchDial} from './touch-dial.js?v=move-and-look';
 import {monitorMobileQuality} from './mobile-quality.js';
 import {addCloudShadows,addTerrainDetail,cloudShadowSource,createSkyMaterial} from './landscape.js?v=floodplain-groves';
-import {addVegetation} from './vegetation.js?v=downstream-canopy';
+import {addVegetation} from './vegetation.js?v=canopy-and-cattle';
 import {createBoat,raftLength,raftWidth} from './boat.js?v=blue-rd365xl';
 import {createBoat as createMotorboat} from './motorboat.js';
 import {addPavementDetail,buildApproaches,setPavementUV} from './approaches.js?v=solid-roadside-signs';
-import {createBazarActivity} from './bazar-activity.js?v=scene-refinement';
+import {createBazarActivity} from './bazar-activity.js?v=traffic-and-riders';
 import {buildChisapani} from './town.js?v=stable-building-depth';
 import {createIrrigationIntake} from './irrigation.js?v=seam-overlap';
 

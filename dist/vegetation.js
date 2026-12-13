@@ -5,8 +5,46 @@ const cellSize=120;
 const detailDistance=200;
 const up=new T.Vector3(0,1,0);
 
+// One mipmapped spray shared by every close tree. The left margin is solid
+// white for the trunk and the shaded interior of the canopy.
+function foliageAtlas(){
+  const canvas=document.createElement('canvas');
+  canvas.width=256; canvas.height=256;
+  const ctx=canvas.getContext('2d');
+  ctx.fillStyle='#fff';
+  ctx.fillRect(0,0,8,256);
+  let seed=91;
+  const rand=()=>((seed=(Math.imul(seed,1664525)+1013904223)>>>0)/4294967296);
+  function twig(x,y,dx,dy,count){
+    ctx.beginPath();ctx.moveTo(x,y);ctx.lineTo(x+dx,y+dy);
+    ctx.lineWidth=1.8;ctx.strokeStyle='#a19b77';ctx.stroke();
+    for(let j=1;j<=count;j++){
+      const t=j/(count+1);
+      for(const side of [-1,1]){
+        const angle=Math.atan2(dy,dx)+side*(.52+rand()*.58);
+        const length=9+rand()*9, width=length*.24;
+        ctx.save();ctx.translate(x+t*dx,y+t*dy);ctx.rotate(angle);
+        ctx.beginPath();ctx.moveTo(0,0);
+        ctx.quadraticCurveTo(length*.45,-width*1.7,length,0);
+        ctx.quadraticCurveTo(length*.52,width*1.5,0,0);
+        ctx.fillStyle=['#e2e6c9','#c9cfaf','#f3f2d5','#b1bea3'][Math.floor(rand()*4)];
+        ctx.fill();ctx.restore();
+      }
+    }
+  }
+  twig(131,248,4,-221,16);
+  for(let i=0;i<8;i++){
+    const t=i/8;
+    for(const side of [-1,1]) twig(131+4*t,225-184*t+rand()*8,
+      side*(85-55*t+rand()*12),-55+rand()*14,7-Math.floor(t*3));
+  }
+  const texture=new T.CanvasTexture(canvas);
+  texture.colorSpace=T.SRGBColorSpace;
+  return texture;
+}
+
 function makeTemplate(kind,detailed,roadsideStyle=-1,regional=false){
-  const positions=[],normals=[],colors=[];
+  const positions=[],normals=[],colors=[],uvs=[];
   let seed=173+kind*389+Math.max(0,roadsideStyle)*227;
   function random(){
     seed=(Math.imul(seed,1664525)+1013904223)>>>0;
@@ -22,7 +60,7 @@ function makeTemplate(kind,detailed,roadsideStyle=-1,regional=false){
   const riverTree=kind===3;
   const crown=riverTree&&roadsideStyle<0?new T.SphereGeometry(1,detailed?16:10,detailed?10:7)
     :new T.IcosahedronGeometry(1,detailed?1:0);
-  if(riverTree&&roadsideStyle<0){
+  if(detailed||(riverTree&&roadsideStyle<0)){
     const positions=crown.attributes.position;
     for(let i=0;i<positions.count;i++){
       const x=positions.getX(i),y=positions.getY(i),z=positions.getZ(i);
@@ -31,13 +69,8 @@ function makeTemplate(kind,detailed,roadsideStyle=-1,regional=false){
     }
   }
   const branch=new T.CylinderGeometry(.55,1,1,detailed?6:4,1);
-  const leaf=new T.BufferGeometry();
-  leaf.setAttribute('position',new T.Float32BufferAttribute([
-    0,0,-1, -1,0,0, 0,.16,0, -1,0,0, 0,0,1, 0,.16,0,
-    0,0,1, 1,0,0, 0,.16,0, 1,0,0, 0,0,-1, 0,.16,0
-  ],3));
-  leaf.computeVertexNormals();
-
+  const spray=new T.PlaneGeometry(1,1);
+  const sprayUV=spray.attributes.uv;
   const transform=new T.Matrix4(),normalMatrix=new T.Matrix3();
   const v=new T.Vector3(), n=new T.Vector3();
   const orientation=new T.Quaternion();
@@ -52,9 +85,12 @@ function makeTemplate(kind,detailed,roadsideStyle=-1,regional=false){
       v.fromBufferAttribute(p,vertex).applyMatrix4(transform);
       n.fromBufferAttribute(normal,vertex).applyNormalMatrix(normalMatrix);
       positions.push(v.x,v.y,v.z);
+      if(geometry===spray) uvs.push(.05+.95*sprayUV.getX(vertex),sprayUV.getY(vertex));
+      else uvs.push(.014,.5);
       normals.push(n.x,n.y,n.z);
       if(canopy){
-        const light=T.MathUtils.clamp(.24+n.y*.27+v.y*.42,0,1);
+        const mottling=detailed?.10*Math.sin(27*v.x+11*v.y)*Math.cos(19*v.z-13*v.y):0;
+        const light=T.MathUtils.clamp(.24+n.y*.27+v.y*.42+mottling,0,1);
         color.copy(shade).lerp(tint,light);
       }else{
         color.copy(tint).multiplyScalar(.80+.20*Math.abs(n.x));
@@ -69,104 +105,50 @@ function makeTemplate(kind,detailed,roadsideStyle=-1,regional=false){
     append(branch,start.clone().lerp(end,.5),new T.Vector3(radius,length,radius),rotation,bark,false);
   }
 
-  if(regional&&!detailed){
-    // Two opaque crowns keep the distant silhouette without leaf overdraw.
-    append(crown,new T.Vector3(-.07,.64,.02),new T.Vector3(.26,.31,.25),orientation,sunlit,true);
-    append(crown,new T.Vector3(.16,.74,-.06),new T.Vector3(.20,.25,.20),orientation,sunlit,true);
-  }else if(roadsideStyle>=0){
-    const broad=roadsideStyle!==1;
-    const root=new T.Vector3(0,-.07,0);
-    const fork=new T.Vector3(.025,.39,-.018);
-    addBranch(root,fork,.039);
-    for(let i=0;i<4;i++){
-      const angle=i*Math.PI/2+.25;
-      addBranch(new T.Vector3(Math.cos(angle)*.088,-.01,Math.sin(angle)*.088),
-        new T.Vector3(.009,.096,-.006),.018);
-    }
-    for(let limb=0;limb<7;limb++){
-      const angle=limb*2.39996+random()*.28;
-      const spread=limb===0?.045:(broad?.224:.155)+random()*.064;
-      const tip=new T.Vector3(Math.cos(angle)*spread,limb===0?.92:.60+random()*.23,Math.sin(angle)*spread);
-      const joint=fork.clone().lerp(tip,.52);
-      joint.y-=.026;
-      addBranch(fork,joint,limb===0?.027:.018+random()*.008);
-      addBranch(joint,tip,.012);
-      for(let cluster=0;cluster<5;cluster++){
-        const heading=angle+cluster*2.39996;
-        const reach=cluster===0?0:.066+random()*.052;
-        const center=new T.Vector3(tip.x+Math.cos(heading)*reach,tip.y-.035+random()*.075,
-          tip.z+Math.sin(heading)*reach);
-        if(cluster>0) addBranch(joint.clone().lerp(tip,.66),center,.0055);
-        const width=.067+random()*.048;
-        const height=width*(broad?.81:1.03);
-        orientation.setFromAxisAngle(up,heading);
-        append(crown,center,new T.Vector3(width,height,width*.82),orientation,sunlit,true);
-        for(let leaves=0;leaves<5;leaves++){
-          const turn=random()*Math.PI*2;
-          const offset=width*(.62+random()*.46);
-          const leafPoint=new T.Vector3(center.x+Math.cos(turn)*offset,
-            center.y+(random()-.28)*height*1.56,center.z+Math.sin(turn)*offset);
-          orientation.setFromEuler(new T.Euler((random()-.5)*1.6,turn,(random()-.5)*1.35));
-          const size=.022+random()*.029;
-          append(leaf,leafPoint,new T.Vector3(size,1,size*.56),orientation,sunlit,true);
-        }
-      }
-    }
-  }else if(riverTree){
-    // A single continuous crown keeps the silhouette readable from the bridge.
-    const fork=new T.Vector3(.02,.34,-.014);
-    addBranch(new T.Vector3(0,-.10,0),fork,.042);
-    addBranch(fork,new T.Vector3(.06,.67,.02),.029);
-    if(detailed) addBranch(fork,new T.Vector3(-.14,.57,.02),.02);
-    append(crown,new T.Vector3(.026,.65,-.015),
-      new T.Vector3(.38,.34,.33),orientation,sunlit,true);
-  }else{
-    const shrubby=kind===2;
-    const tall=kind===1;
-    const stemHeight=shrubby?.56:.76;
-    const fork=new T.Vector3(.018,stemHeight*.58,-.017);
-    const tip=new T.Vector3(.044,stemHeight,.012);
+  const shrub=kind===2, tall=kind===1, broad=kind===3;
+  const spread=shrub?.38:tall?.24:broad?.37:.31;
+  const fork=new T.Vector3(.012,shrub?.18:tall?.44:.32,-.014);
+  const leader=new T.Vector3(tall?.028:-.044,.86,.025);
+  if(!regional||detailed){
+    addBranch(new T.Vector3(0,-.065,0),fork,shrub?.024:.037);
+    if(detailed) addBranch(fork,leader,.024);
+  }
+  // Branches emerge at staggered heights and carry tapered fans of foliage.
+  // Use the same scaffold at both distances so each tree retains its habit.
+  const limbs=regional&&!detailed?3:shrub?6:8;
+  for(let i=0;i<limbs;i++){
+    const level=i/(limbs-1);
+    const angle=i*2.39996+.36*Math.sin(i*7.3+kind);
+    const profile=tall?1-.82*level:Math.sqrt(1-level*level)*(.76+.25*Math.sin(level*Math.PI));
+    const reach=spread*profile*(.87+.13*Math.cos(i*5.3));
+    const origin=fork.clone().lerp(leader,level*.84);
+    const tip=new T.Vector3(origin.x+Math.cos(angle)*reach,
+      (shrub?.36:tall?.58:.53)+level*(shrub?.36:.34)+.035*Math.sin(i*4),
+      origin.z+Math.sin(angle)*reach);
+    const bend=origin.clone().lerp(tip,.51);bend.y-=.04;
     if(detailed){
-      addBranch(new T.Vector3(0,-.12,0),fork,shrubby?.024:.035);
-      addBranch(fork,tip,shrubby?.016:.024);
+      addBranch(origin,bend,.019*(1-.48*level));
+      addBranch(bend,tip,.011*(1-.45*level));
     }
-    const lobes=shrubby?6:9;
-    const spread=shrubby?.48:tall?.25:.39;
-    const canopyBase=shrubby?.34:tall?.64:.60;
-    const lobesAt=[];
-    for(let lobe=0;lobe<lobes;lobe++){
-      const angle=lobe*2.39996+random()*.55;
-      const reach=lobe===0?0:spread*(.32+random()*.45);
-      const center=new T.Vector3(
-        Math.cos(angle)*reach,
-        canopyBase+(lobe===0?.19:random()*.19),
-        Math.sin(angle)*reach
-      );
-      const width=(.14+random()*.10)*(tall?.84:1);
-      const height=width*(tall?1.25:shrubby?.75:.92);
-      orientation.setFromAxisAngle(up,angle);
-      append(crown,center,new T.Vector3(width,height,width*(.80+random()*.23)),orientation,sunlit,true);
-      lobesAt.push({center,width,height});
-      if(detailed&&lobe>0&&lobe%2===0){
-        const joint=fork.clone().lerp(center,.63);
-        joint.y-=.06;
-        addBranch(fork,joint,shrubby?.013:.019);
-        addBranch(joint,center,.010);
-      }
+    const width=spread*(.58-.14*level);
+    const height=width*(tall?1.2:.82);
+    orientation.setFromAxisAngle(up,angle);
+    if(!detailed){
+      append(crown,tip,new T.Vector3(width,height,width*.92),orientation,sunlit,true);
+      continue;
     }
-
-    if(detailed){
-      for(const {center,width,height} of lobesAt){
-        for(let spray=0;spray<10;spray++){
-          const angle=random()*Math.PI*2, y=random()*1.65-.55;
-          const radius=Math.sqrt(1-y*y*.75);
-          const point=new T.Vector3(center.x+Math.cos(angle)*width*radius,
-            center.y+y*height,center.z+Math.sin(angle)*width*radius);
-          orientation.setFromEuler(new T.Euler((random()-.5)*1.4,angle,(random()-.5)*1.3));
-          const size=.032+random()*.040;
-          append(leaf,point,new T.Vector3(size,1,size*.64),orientation,sunlit,true);
-        }
-      }
+    if(roadsideStyle<0){
+      append(crown,tip,new T.Vector3(width*.75,height*.75,width*.69),orientation,sunlit,true);
+    }
+    const fans=roadsideStyle>=0?64:16;
+    for(let j=0;j<fans;j++){
+      const az=j*2.39996+angle+random()*.36;
+      const rise=(j+.5)/fans*1.85-.85;
+      const radial=Math.sqrt(1-rise*rise)*(.60+.40*random());
+      const point=new T.Vector3(tip.x+width*radial*Math.cos(az),tip.y+height*rise,
+        tip.z+width*.92*radial*Math.sin(az));
+      orientation.setFromEuler(new T.Euler(-.48-random()*.75,az,random()*.9-.45,'YXZ'));
+      append(spray,point,new T.Vector3(width*1.40,height*1.68,1),orientation,sunlit,true);
     }
   }
 
@@ -174,15 +156,19 @@ function makeTemplate(kind,detailed,roadsideStyle=-1,regional=false){
   tree.setAttribute('position',new T.Float32BufferAttribute(positions,3));
   tree.setAttribute('normal',new T.Float32BufferAttribute(normals,3));
   tree.setAttribute('color',new T.Float32BufferAttribute(colors,3));
+  tree.setAttribute('uv',new T.Float32BufferAttribute(uvs,2));
   crown.dispose();
   branch.dispose();
-  leaf.dispose();
+  spray.dispose();
   return tree;
 }
 
 export function addVegetation({scene,sampleGround,random,skyUniforms,plantings,regionalTrees}){
   const surface=new T.MeshStandardMaterial({vertexColors:true,roughness:.93,side:T.DoubleSide});
   addCloudShadows(surface,skyUniforms);
+  const foliage=new T.MeshStandardMaterial({map:foliageAtlas(),alphaTest:.34,vertexColors:true,
+    roughness:.93,side:T.DoubleSide});
+  addCloudShadows(foliage,skyUniforms);
   // The near and far variants share crown colours and placement.
   const templates=Array.from({length:4},(_,kind)=>[makeTemplate(kind,false),makeTemplate(kind,true)]);
   const regionalTemplates=[makeTemplate(0,false,-1,true),templates[0][1]];
@@ -229,7 +215,7 @@ export function addVegetation({scene,sampleGround,random,skyUniforms,plantings,r
       if(plants.length===0) return;
       const levels=tile.regional?regionalTemplates:templates[kind];
       const meshes=levels.map((template,index)=>{
-        const mesh=new T.InstancedMesh(template,surface,plants.length);
+        const mesh=new T.InstancedMesh(template,index===0?surface:foliage,plants.length);
         for(let i=0;i<plants.length;i++){
           const plant=plants[i];
           dummy.position.set(plant.x,plant.y,plant.z);
@@ -273,7 +259,7 @@ export function addVegetation({scene,sampleGround,random,skyUniforms,plantings,r
       if(near){
         if(!tree.detail){
           const style=Math.abs(Math.round(plant.x*17+plant.z*9))%roadsideTemplates.length;
-          const detail=new T.Mesh(roadsideTemplates[style],surface);
+          const detail=new T.Mesh(roadsideTemplates[style],foliage);
           detail.name='Detailed roadside tree';
           detail.matrix.copy(matrix);
           detail.matrixAutoUpdate=false;

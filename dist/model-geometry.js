@@ -22,8 +22,8 @@ export function vehicleShell(stations,glazed=false){
     for(let i=0;i<sides;i++){
       const a=row*sides+i,b=row*sides+(i+1)%sides,c=a+sides,d=b+sides;
       const sideWindow=i<=2||(i>=5&&i<=7);
-      const windshield=(row===0||row===stations.length-2)&&i<8;
-      const target=glazed&&(sideWindow||windshield)?glass:indices;
+      const windshield=(row===0||row>=(glazed.frontScreen??stations.length-2))&&i<8;
+      const target=glazed&&row!==glazed.pillar&&(sideWindow||windshield)?glass:indices;
       target.push(a,b,c,b,d,c);
     }
   }
