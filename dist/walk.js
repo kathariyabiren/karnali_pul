@@ -1,7 +1,8 @@
 import * as T from 'three';
 import {canalTerrainOffsets,canalTerrainRows,canalTerrainSpacing,canalTerrainStart} from './map/canal-elevation.js';
-import {createDrive} from './drive.js?v=refined-models';
+import {createDrive} from './drive.js?v=analog-throttle';
 import {createSceneAudio} from './scene-audio.js?v=first-person-drive';
+import {createTouchDial} from './touch-dial.js?v=move-and-look';
 import {monitorMobileQuality} from './mobile-quality.js';
 import {addCloudShadows,addTerrainDetail,cloudShadowSource,createSkyMaterial} from './landscape.js?v=floodplain-groves';
 import {addVegetation} from './vegetation.js?v=downstream-canopy';
@@ -9,7 +10,7 @@ import {createBoat,raftLength,raftWidth} from './boat.js?v=blue-rd365xl';
 import {createBoat as createMotorboat} from './motorboat.js';
 import {addPavementDetail,buildApproaches,setPavementUV} from './approaches.js?v=solid-roadside-signs';
 import {createBazarActivity} from './bazar-activity.js?v=scene-refinement';
-import {buildChisapani} from './town.js?v=flush-storefronts';
+import {buildChisapani} from './town.js?v=stable-building-depth';
 import {createIrrigationIntake} from './irrigation.js?v=seam-overlap';
 
 const $ = selector => document.querySelector(selector);
@@ -1429,6 +1430,16 @@ async function runWalkthrough(){
   const keys=new Set();
   const movementKeys=['KeyW','KeyA','KeyS','KeyD','ArrowUp','ArrowDown','ArrowLeft','ArrowRight','ShiftLeft','ShiftRight'];
   const touchDevice=matchMedia('(pointer:coarse)').matches;
+  const directionDial=createTouchDial($('#direction-dial'));
+  const mobileOptions=$('#mobile-options');
+  function showMobileOptions(open){
+    document.body.classList.toggle('mobile-options-open',open);
+    mobileOptions.setAttribute('aria-expanded',String(open));
+  }
+  mobileOptions.addEventListener('click',()=>showMobileOptions(mobileOptions.getAttribute('aria-expanded')!=='true'));
+  document.querySelectorAll('#route button,#flight button').forEach(button=>
+    button.addEventListener('click',()=>showMobileOptions(false)));
+
   const intro=$('#intro'), route=$('#route'), controlText=$('#controls');
   const flightPanel=$('#flight'), toggleFlight=$('#toggle-flight');
   const walkControls=controlText.innerHTML;
@@ -1537,8 +1548,11 @@ async function runWalkthrough(){
     $('#touch-brake').hidden=!driving;
     $('#drive-car').textContent=driving?'Exit car':'Drive car';
     $('#board-boat').hidden=boating;
-    $('#touch [data-key="KeyA"]').ariaLabel=(boating||driving)?'Steer left':'Step left';
-    $('#touch [data-key="KeyD"]').ariaLabel=(boating||driving)?'Steer right':'Step right';
+    $('#direction-dial-label').textContent=boating||driving?'Steer / Speed':'Move';
+    $('#direction-dial').ariaLabel=boating||driving?'Drag to steer, accelerate, or reverse':'Drag to move. Push farther to go faster.';
+    mobileOptions.hidden=!touchDevice||!(next==='walk'||flying);
+    mobileOptions.setAttribute('aria-controls',flying?'flight':'route');
+    showMobileOptions(false);
     document.body.classList.toggle('walking',active);
     intro.hidden=active;
     route.hidden=next!=='walk';
@@ -1550,20 +1564,21 @@ async function runWalkthrough(){
     toggleFlight.title=boating?'Return to your last position on the bridge':flying?'Return to your last position on the bridge (F)':'Enter flight mode (F)';
     if(driving){
       controlText.innerHTML=touchDevice
-        ? 'Up / down to drive or reverse · Left / right to steer · Drag to look'
+        ? 'Drag the dial to steer and set speed · Drag the scene to look'
         : '<kbd>W / S</kbd> Drive / reverse <span class="divider">/</span> <kbd>A / D</kbd> Steer <span class="divider">/</span> <kbd>Space</kbd> Brake <span class="divider">/</span> Drag to look';
     }else if(boating){
       controlText.innerHTML=touchDevice
-        ? 'Hold up to go forward · Left and right steer · Drag to look'
+        ? 'Drag the dial to steer and set speed · Drag the scene to look'
         : '<kbd>W / S</kbd> Forward / reverse <span class="divider">/</span> <kbd>A / D</kbd> Steer <span class="divider">/</span> Drag to look <span class="divider">/</span> <kbd>Shift</kbd> Boost';
     }else if(touchDevice){
-      controlText.textContent='Hold a direction to move · Drag to look';
+      controlText.textContent='Drag the dial to move · Drag the scene to look';
     }else{
       controlText.innerHTML=flying
         ? '<kbd>W A S D</kbd> Move <span class="divider">/</span> Drag to look <span class="divider">/</span> <kbd>E / Q</kbd> Ascend / descend <span class="divider">/</span> <kbd>Shift</kbd> Boost'
         : walkControls;
     }
     keys.clear();
+    directionDial.reset();
     drag=null;
     if(active) canvas.focus({preventScroll:true});
     else $('#start').focus({preventScroll:true});
@@ -1755,24 +1770,24 @@ async function runWalkthrough(){
     sky.material.uniforms.time.value=skyTime;
     river.material.uniforms.time.value=elapsed;
     if(mode==='boat'){
-      const throttle=held('KeyW','ArrowUp')-held('KeyS','ArrowDown');
-      const steering=held('KeyD','ArrowRight')-held('KeyA','ArrowLeft');
-      sail(dt,throttle,steering,held('ShiftLeft','ShiftRight'));
+      const throttle=directionDial.active?-directionDial.y:held('KeyW','ArrowUp')-held('KeyS','ArrowDown');
+      const steering=directionDial.active?directionDial.x:held('KeyD','ArrowRight')-held('KeyA','ArrowLeft');
+      sail(dt,throttle,steering,directionDial.active||held('ShiftLeft','ShiftRight'));
     }else if(mode==='drive'){
-      const throttle=held('KeyW','ArrowUp')-held('KeyS','ArrowDown');
-      const steering=held('KeyD','ArrowRight')-held('KeyA','ArrowLeft');
+      const throttle=directionDial.active?-directionDial.y:held('KeyW','ArrowUp')-held('KeyS','ArrowDown');
+      const steering=directionDial.active?directionDial.x:held('KeyD','ArrowRight')-held('KeyA','ArrowLeft');
       drivingSpeed=drive.update(dt,throttle,steering,held('Space'),camera,yaw,pitch);
       driveSpeed.textContent=Math.round(drivingSpeed)+' km/h';
     }else if(mode!=='intro'){
-      const forward=held('KeyW','ArrowUp')-held('KeyS','ArrowDown');
-      const lateral=held('KeyD')-held('KeyA');
+      const forward=directionDial.active?-directionDial.y:held('KeyW','ArrowUp')-held('KeyS','ArrowDown');
+      const lateral=directionDial.active?directionDial.x:held('KeyD')-held('KeyA');
       const boost=held('ShiftLeft','ShiftRight');
       yaw+=(held('ArrowLeft')-held('ArrowRight'))*dt*1.55;
       const dx=-Math.sin(yaw)*forward+Math.cos(yaw)*lateral;
       const dz=-Math.cos(yaw)*forward-Math.sin(yaw)*lateral;
       if(mode==='fly'){
-        const vertical=held('KeyE')-held('KeyQ');
-        const speed=boost?145:42;
+        const vertical=(held('KeyE')-held('KeyQ'))*(directionDial.active&&!boost?42/145:1);
+        const speed=directionDial.active||boost?145:42;
         const step=dt*speed/Math.max(1,Math.hypot(dx,dz,vertical));
         const nextX=flightPosition.x+dx*step,nextZ=flightPosition.z+dz*step;
         const east=(clamp(worldToU(nextX,nextZ),1,gridWidth-sampleStep-1)-originU)*pixelMeters;
@@ -1788,13 +1803,13 @@ async function runWalkthrough(){
         const altitude=Math.round(flightPosition.y-deck);
         $('#altitude').textContent=Math.abs(altitude)+(altitude<0?' m below deck':' m above deck');
       }else{
-        const speed=boost?10:3.8;
+        const speed=directionDial.active||boost?10:3.8;
         const step=dt*speed/Math.max(1,Math.hypot(dx,dz));
         moveWalker(viewer.x+dx*step,viewer.z+dz*step);
         camera.position.copy(viewer);
         camera.position.y=walkingHeight(viewer.x,viewer.z)+1.72;
         if((forward||lateral)&&!motion.matches){
-          stride+=dt*speed*3;
+          stride+=dt*speed*Math.min(1,Math.hypot(dx,dz))*3;
           camera.position.y+=Math.sin(stride)*.031;
         }
         const meters=clamp(Math.round(viewer.x-xStart),0,500);
@@ -1813,7 +1828,7 @@ async function runWalkthrough(){
     }
     // Keep useful depth-buffer precision across the full terrain in flight.
     // At foot or boat level a close plane still allows near-interior views.
-    let near=.1;
+    let near=mode==='walk'?.35:mode==='intro'?1.15:.1;
     if(mode==='fly'){
       const altitude=camera.position.y-meshHeight(camera.position.x,camera.position.z);
       near=T.MathUtils.lerp(1.15,7,T.MathUtils.smoothstep(altitude,18,160));

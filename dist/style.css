@@ -36,11 +36,6 @@ kbd{font:700 12px system-ui;border:1px solid #e1efdc80;padding:3px 5px}
 .stops button{font-size:13px;border:0;background:transparent;padding:3px 4px}
 .stops button:hover{color:var(--lime)}
 #reticle{position:fixed;top:50%;left:50%;width:5px;height:5px;border-radius:50%;background:#f1ffd6;opacity:.65;pointer-events:none}
-#touch{position:fixed;bottom:96px;left:18px;display:grid;grid-template-columns:repeat(3,44px);gap:4px}
-#touch button{height:44px;touch-action:none}
-#touch button:first-child{grid-column:2}
-#touch button:nth-child(2){grid-column:1}
-#touch-brake{grid-column:1/-1}
 #error{position:fixed;bottom:14px;left:18px;max-width:80%;background:#142827;padding:12px}
 @media (max-width:550px){header{font-size:11px}h1{font-size:clamp(65px,16vw,100px)}#controls{font-size:12px}footer{gap:6px}#overview{font-size:12px}}
 #credits{position:fixed;right:clamp(18px,4vw,62px);bottom:7px;color:#e6eee7;font-size:10px;text-shadow:0 1px 3px #14201d}
@@ -57,8 +52,6 @@ body.drawing-view canvas{cursor:default}
 #top-view{margin-top:9px;padding:6px 10px;font-size:14px}
 #mode-actions{display:flex;flex-wrap:wrap;gap:6px;margin-left:auto}
 #mode-actions button{padding:8px 12px;font-size:14px}
-#touch-flight{position:fixed;display:flex;flex-direction:column;gap:5px;bottom:96px;right:18px}
-#touch-flight button{min-height:44px;padding:5px 10px;touch-action:none}
 @media(max-width:700px){footer{flex-wrap:wrap}#controls{width:100%}#mode-actions button{font-size:12px}}
 
 #boat-route{margin-top:6px;font-size:14px}
@@ -79,3 +72,97 @@ body.drawing-view canvas{cursor:default}
 #intro .density-picker{margin-top:12px}
 .density-picker select{font:inherit;color:inherit;background:#142827;border:1px solid #ffffff55;padding:5px 7px;min-height:34px}
 .density-picker select:focus-visible{outline:2px solid var(--lime);outline-offset:3px}
+
+#touch{display:none}
+@media (pointer:coarse){
+  body{
+    --hud-left:max(12px,env(safe-area-inset-left));
+    --hud-right:max(12px,env(safe-area-inset-right));
+    --hud-bottom:max(8px,env(safe-area-inset-bottom));
+    --dial-size:clamp(76px,24vw,108px);
+    --toolbar-height:90px;
+    --credit-height:22px;
+  }
+  header{
+    top:max(8px,env(safe-area-inset-top));left:var(--hud-left);right:var(--hud-right);
+    gap:6px;padding-bottom:6px;min-height:48px;font-size:10px;letter-spacing:.1em;
+  }
+  header .place{display:none}
+  header .brand{margin-right:auto}
+  #time-of-day,#mobile-options{min-height:44px;max-width:45%;font-size:12px;padding:5px 8px;border-radius:8px}
+  #intro{
+    top:calc(max(8px,env(safe-area-inset-top)) + 58px);
+    bottom:calc(var(--hud-bottom) + var(--credit-height));
+    left:var(--hud-left);right:var(--hud-right);max-width:420px;
+    overflow-y:auto;overscroll-behavior:contain;padding:6px 4px 10px;
+    align-content:center;
+  }
+  #intro h1{font-size:clamp(54px,17vw,100px)}
+  .intro-actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
+  .intro-actions button{min-height:44px;padding:8px!important;border-radius:8px}
+  body.walking footer{
+    left:var(--hud-left);right:var(--hud-right);
+    bottom:calc(var(--hud-bottom) + var(--credit-height));
+  }
+  body.walking #controls{display:none}
+  #mode-actions{
+    width:100%;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px;
+    padding:4px;background:#102321ec;border-radius:12px;
+  }
+  #mode-actions button,#mode-actions .density-picker{
+    min-height:38px;margin:0;padding:4px;line-height:1.1;border-radius:8px;
+  }
+  #mode-actions .density-picker{min-width:0;font-size:0}
+  #mode-actions select{width:100%;min-width:0;font-size:12px;border-radius:6px}
+  #credits{
+    left:var(--hud-left);right:var(--hud-right);bottom:var(--hud-bottom);
+    font-size:9px;text-align:center;line-height:1.15;
+  }
+  #touch{
+    position:fixed;left:var(--hud-left);right:var(--hud-right);
+    bottom:calc(var(--hud-bottom) + var(--credit-height) + var(--toolbar-height) + 10px);
+    display:grid;grid-template-columns:auto 1fr auto;align-items:end;
+    justify-items:center;gap:6px;pointer-events:none;
+  }
+  .dial-group:first-child{grid-column:1;grid-row:1}
+  .dial-group{display:grid;justify-items:center;gap:4px;font-size:11px;font-weight:700;text-shadow:0 1px 4px #071609}
+  #touch .touch-dial{
+    position:relative;width:var(--dial-size);aspect-ratio:1;
+    border-radius:50%;border:2px solid #d9edb570;background:#10262266;
+    box-shadow:inset 0 0 0 5px #14282544;touch-action:none;
+  }
+  .touch-dial::before{
+    content:"";position:absolute;inset:17%;border:1px dashed #d9edb57a;border-radius:50%;
+    pointer-events:none;
+  }
+  .touch-dial span{
+    position:absolute;inset:32%;border-radius:50%;pointer-events:none;background:#dcf892a6;
+    box-shadow:0 2px 5px #051b0e66;
+    translate:calc(var(--dial-x,0%) / .36) calc(var(--dial-y,0%) / .36);
+  }
+  #touch-flight,#touch-brake{grid-column:3;grid-row:1;align-self:center}
+  #touch-flight{display:grid;gap:4px}
+  #touch-flight button,#touch-brake{min-height:44px;padding:4px 8px;border-radius:8px;touch-action:none;font-size:12px}
+  #route,#flight,#boat-panel,#drive-panel{
+    top:calc(max(8px,env(safe-area-inset-top)) + 54px);
+    right:var(--hud-right);left:auto;border-radius:12px;
+    width:min(300px,calc(100% - var(--hud-left) - var(--hud-right)));
+  }
+  body:not(.mobile-options-open) :is(#route,#flight){display:none}
+  #route,#flight{
+    z-index:2;max-height:calc(100dvh - var(--toolbar-height) - var(--credit-height) - 92px);
+    overflow:auto;overscroll-behavior:contain;
+  }
+  #route .stops{display:flex;flex-wrap:wrap;justify-content:flex-start}
+  #route button,#flight button,#boat-choice{min-height:44px}
+  #flight button{margin:5px 0 0;padding:5px 7px;border-radius:6px;font-size:12px}
+  #boat-panel,#drive-panel{width:min(225px,calc(100% - var(--hud-left) - var(--hud-right)));padding:7px 10px}
+}
+@media (pointer:coarse) and (orientation:landscape) and (max-height:525px){
+  body{--dial-size:76px;--toolbar-height:48px;--credit-height:14px}
+  #mode-actions{grid-template-columns:repeat(6,minmax(0,1fr))}
+  #intro{align-content:start;max-width:380px}
+  #intro h1{font-size:54px}
+  #intro h1 br{display:none}
+  #touch-flight{display:flex}
+}

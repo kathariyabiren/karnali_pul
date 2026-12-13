@@ -126,7 +126,7 @@ export function createDrive({scene,roadAt,buildingAt}){
   function update(dt,throttle,steering,brake,camera,lookYaw,lookPitch){
     const surface=roadAt(position.x,position.z);
     const limit=surface?.width>=3.4?15:7.5;
-    const target=brake?0:throttle>0?limit:throttle<0?-3.6:0;
+    const target=brake?0:throttle*(throttle<0?3.6:limit);
     const acceleration=brake?15:throttle===0?2.7:target*speed<0?8:3.7;
     speed+=T.MathUtils.clamp(target-speed,-acceleration*dt,acceleration*dt);
     const maxSteer=T.MathUtils.lerp(.57,.26,T.MathUtils.smoothstep(Math.abs(speed),4,14));

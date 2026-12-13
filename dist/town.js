@@ -4,12 +4,16 @@ import {addStorefrontSigns,matchBazarBuildings} from './storefront-signs.js?v=st
 const wallColors=[0xbca483,0xded8c5,0xa17457,0xb8c8c8,0xd2b789,0x85aaa1,0xc29284];
 const roofs=[0x8e989d,0x5d8798,0x926551,0x617b90,0xaaa9a0,0x648eaa,0x729bb0,0x69746d];
 const glass=0x343735;
+const facadeDepth=2;
 
 export async function buildChisapani({scene,footprints,heightAt,roadNear,fitFootprint,random}){
   const storefronts=[],batches=new Map();
   let batch,groundLevel=0;
   const color=new T.Color();
   function triangle(a,b,c,hex,ribAxis=null){
+    const abx=b[0]-a[0],aby=b[1]-a[1],abz=b[2]-a[2];
+    const acx=c[0]-a[0],acy=c[1]-a[1],acz=c[2]-a[2];
+    if((aby*acz-abz*acy)**2+(abz*acx-abx*acz)**2+(abx*acy-aby*acx)**2<1e-10) return;
     batch.positions.push(...a,...b,...c);
     color.setHex(hex);
     for(const [x,y,z] of [a,b,c]){
@@ -26,15 +30,56 @@ export async function buildChisapani({scene,footprints,heightAt,roadNear,fitFoot
   const cell=24;
   const coordinate=(x,z)=>Math.floor(x/cell)+','+Math.floor(z/cell);
   const mappedBuildings=matchBazarBuildings(footprints);
+  const fittedBuildings=new Map();
   for(const original of footprints){
-    const business=mappedBuildings.get(original);
-    const civic=business?.civic;
-    const facade=business?.facade;
-    const firstStorefront=storefronts.length;
     const fitted=fitFootprint(original);
     const footprint=fitted.filter(([x,z],index)=>index===0||
       Math.hypot(x-fitted[index-1][0],z-fitted[index-1][1])>.01);
     if(footprint.length<3) continue;
+    fittedBuildings.set(original,footprint);
+    const xs=footprint.map(p=>p[0]),zs=footprint.map(p=>p[1]);
+    for(let x=Math.floor(Math.min(...xs)/cell);x<=Math.floor(Math.max(...xs)/cell);x++){
+      for(let z=Math.floor(Math.min(...zs)/cell);z<=Math.floor(Math.max(...zs)/cell);z++){
+        const key=x+','+z;
+        if(!grid.has(key)) grid.set(key,[]);
+        grid.get(key).push(footprint);
+      }
+    }
+  }
+
+  function wallDetailScale(a,b,outward,footprint){
+    // Both façades can project into a narrow gap. Reserve clearance for each.
+    const maxGap=.85;
+    let gap=maxGap;
+    const count=Math.ceil(a.distanceTo(b));
+    for(let i=0;i<count;i++){
+      const x=T.MathUtils.lerp(a.x,b.x,(i+.5)/count),z=T.MathUtils.lerp(a.y,b.y,(i+.5)/count);
+      const endX=x+outward.x*maxGap,endZ=z+outward.y*maxGap;
+      for(let u=Math.floor(Math.min(x,endX)/cell);u<=Math.floor(Math.max(x,endX)/cell);u++){
+        for(let v=Math.floor(Math.min(z,endZ)/cell);v<=Math.floor(Math.max(z,endZ)/cell);v++){
+          for(const other of grid.get(u+','+v)??[]){
+            if(other===footprint) continue;
+            for(let j=0;j<other.length;j++){
+              const [px,pz]=other[j],[qx,qz]=other[(j+1)%other.length];
+              const dx=qx-px,dz=qz-pz;
+              const cross=outward.x*dz-outward.y*dx;
+              if(Math.abs(cross)<1e-8) continue;
+              const t=((px-x)*dz-(pz-z)*dx)/cross;
+              const s=((px-x)*outward.y-(pz-z)*outward.x)/cross;
+              if(s>=0&&s<=1&&t>.02&&t<gap) gap=Math.max(0,t);
+            }
+          }
+        }
+      }
+    }
+    return Math.max(1,Math.min(facadeDepth,gap*.45/.19));
+  }
+
+  for(const [original,footprint] of fittedBuildings){
+    const business=mappedBuildings.get(original);
+    const civic=business?.civic;
+    const facade=business?.facade;
+    const firstStorefront=storefronts.length;
     const points=footprint.map(([x,z])=>new T.Vector2(x,z));
     const center=points.reduce((total,p)=>total.add(p),new T.Vector2()).multiplyScalar(1/points.length);
     // Spatial batches let the view and both shadow/reflection passes
@@ -60,18 +105,6 @@ export async function buildChisapani({scene,footprints,heightAt,roadNear,fitFoot
     const flat=facade?facade.roofHeight===0:thirdStorey||(twoStoreys&&pitch<.58);
     const roof=facade?.roof??(flat?0x9b988c:sheet);
     const roofHeight=facade?.roofHeight??(flat?.07:pitch>.29?Math.min(1.24,.24+Math.sqrt(area)*.067):.07);
-    const minX=Math.floor(Math.min(...points.map(p=>p.x))/cell);
-    const maxX=Math.floor(Math.max(...points.map(p=>p.x))/cell);
-    const minZ=Math.floor(Math.min(...points.map(p=>p.y))/cell);
-    const maxZ=Math.floor(Math.max(...points.map(p=>p.y))/cell);
-    for(let x=minX;x<=maxX;x++){
-      for(let z=minZ;z<=maxZ;z++){
-        const key=x+','+z;
-        if(!grid.has(key)) grid.set(key,[]);
-        grid.get(key).push(footprint);
-      }
-    }
-
     let axis=new T.Vector2(1,0),maxLength=0;
     for(let i=0;i<points.length;i++){
       const edge=points[(i+1)%points.length].clone().sub(points[i]);
@@ -133,7 +166,11 @@ export async function buildChisapani({scene,footprints,heightAt,roadNear,fitFoot
       const mid=a.clone().lerp(b,.5);
       let level=buildingLevel;
       const along=b.clone().sub(a).divideScalar(length);
-      const point=(u,y,d)=>[a.x+along.x*u+outward.x*d,level+y,a.y+along.y*u+outward.y*d];
+      const detailScale=wallDetailScale(a,b,outward,footprint);
+      // Separate trim, glazing and shutters enough for the depth buffer
+      // to distinguish them when viewed down a long street.
+      const point=(u,y,d)=>[a.x+along.x*u+outward.x*d*detailScale,level+y,
+        a.y+along.y*u+outward.y*d*detailScale];
       const panel=(l,r,low,high,depth,color)=>quad(
         point(l,low,depth),point(r,low,depth),point(r,high,depth),point(l,high,depth),color);
       function block(l,r,low,high,back,front,color){
@@ -174,7 +211,7 @@ export async function buildChisapani({scene,footprints,heightAt,roadNear,fitFoot
         }
         const [x,y,z]=point(center,head-.255,0);
         storefronts.push({x,y,z,normal:outward,width:Math.min(length-.32,4.45),
-          depth:.163,rank:0,name:business.name,civic});
+          depth:.163*detailScale,rank:0,name:business.name,civic});
         continue;
       }
       if(facade){
@@ -183,7 +220,7 @@ export async function buildChisapani({scene,footprints,heightAt,roadNear,fitFoot
           const base=floor*2.58;
           if(facade.stone){
             for(let course=base+.27;course<base+2.5;course+=.29){
-              panel(.05,length-.05,course,course+.014,.014,0x807563);
+              panel(.05,length-.05,course,course+.014,.032,0x807563);
             }
           }
           for(let bay=0;bay<bays;bay++){
@@ -200,7 +237,7 @@ export async function buildChisapani({scene,footprints,heightAt,roadNear,fitFoot
         if(shop){
           const [x,y,z]=point(length/2,2.67,0);
           storefronts.push({x,y,z,normal:outward,width:Math.min(length-.3,5.6),
-            depth:.19,rank:2,name:business.name});
+            depth:.19*detailScale,rank:2,name:business.name});
         }
         continue;
       }
@@ -242,7 +279,7 @@ export async function buildChisapani({scene,footprints,heightAt,roadNear,fitFoot
         const key=Math.imul(Math.round(x*100),73856093)^Math.imul(Math.round(z*100),19349663);
         const rank=Math.imul(key^(key>>>16),0x45d9f3b)>>>0;
         storefronts.push({x,y,z,rank,normal:outward,width:Math.min(r-l,3.1),
-          depth:.17});
+          depth:.17*detailScale});
       }
     }
     if(business&&storefronts.length>firstStorefront){
