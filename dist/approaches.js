@@ -1,5 +1,5 @@
 import * as T from 'three';
-import {streetWear,addStreetLights} from './bazar-streets.js?v=highway-lamps';
+import {streetWear,addStreetLights} from './bazar-streets.js?v=last-house';
 import {addGroundTiles} from './ground-tiles.js';
 import {noiseSource} from './landscape.js?v=valley-detail';
 
@@ -414,7 +414,7 @@ export async function buildApproaches({data,network,scene,start,end,grade,deckSu
 
   // Reconcile building footprints with the sampled road ribbons, including
   // junctions. The original footprint still identifies its mapped business.
-  function fitBuildingFootprint(footprint){
+  function fitBuildingFootprint(footprint,towerBases=[]){
     let points=footprint.map(([x,z])=>({x,z}));
     if(points.length<3) return footprint;
     const xs=points.map(p=>p.x),zs=points.map(p=>p.z);
@@ -429,6 +429,9 @@ export async function buildApproaches({data,network,scene,start,end,grade,deckSu
     const reachesPlot=polygon=>polygon.length>=3&&
       polygon.some(p=>p.x>=minX)&&polygon.some(p=>p.x<=maxX)&&
       polygon.some(p=>p.z>=minZ)&&polygon.some(p=>p.z<=maxZ);
+    for(const base of towerBases){
+      if(reachesPlot(base)) obstacles.push(convexOutline([...base]));
+    }
     for(const {a,b} of segments){
       const edges=point=>[-1,1].map(side=>{
         const offset=(point.width+.45)*side;
@@ -1144,7 +1147,11 @@ export async function buildApproaches({data,network,scene,start,end,grade,deckSu
     }
   }
   function lightStreets(ground,occupied,night){
-    addStreetLights({scene,paths:sideStreets,west,junctionHeight,pose:roadPose,nearest,ground,occupied,night,wear});
+    // Beyond the market bend, westbound stations increase with local Z.
+    // Include the homes set back from the highway along the last side lane.
+    const lastHouseZ=Math.max(...data.buildings.map(lot=>Math.max(...lot.map(([,z])=>z))));
+    const westEnd=west.find(p=>p.z>=lastHouseZ)?.distance??west.at(-1).distance;
+    addStreetLights({scene,paths:sideStreets,west,westEnd,junctionHeight,pose:roadPose,nearest,ground,occupied,night,wear});
   }
   return {lightStreets,nearest,fillHeight,fitBuildingFootprint,terrainDistance,roadPose,highwayVergeSites,westVergeSites,trafficRoute,addRoadsideGround,addTerrainConnectors,junctionGrade,junctionHeight,clearRoadTerrain,clearJunctionTerrain,townStop:spot(west,89),eastStop:spot(east,228),
     westHighwayStop:spot(west,west.at(-1).distance-140),eastHighwayStop:spot(east,east.at(-1).distance-140)};

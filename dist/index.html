@@ -96,6 +96,7 @@
   <button id="bazar-aerial" type="button">Bazar aerial view</button>
   <button type="button" data-intake-view>Irrigation intake</button>
   <button type="button" id="main-canal">Main canal</button>
+  <button type="button" id="transmission-view">132 kV crossing</button>
   <button type="button" id="downstream-aerial">Downstream aerial view</button>
 </aside>
 <aside id="boat-panel" aria-label="Boat status" hidden>
@@ -154,7 +155,7 @@
   if (location.protocol === 'file:') {
     showStartupError('Open the game through a local web server. See the README for the launch command.');
   } else {
-    import('./walk.js?v=highway-lamps').catch(error => {
+    import('./walk.js?v=last-house').catch(error => {
       console.error(error);
       const detail = error instanceof Error ? error.message : 'A required game file failed to load.';
       showStartupError(`The 3D scene could not load. ${detail}`);

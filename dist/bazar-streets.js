@@ -7,10 +7,11 @@ export function streetWear(paths){
   canvas.width=canvas.height=2048;
   const ctx=canvas.getContext('2d');
   // Cover the full market bend and west approach in the same texture.
-  const scale=new T.Vector2(3/canvas.width,2.25/canvas.height);
-  ctx.setTransform(3,0,0,2.25,850*3,570*2.25);
+  const pixelsX=3,pixelsZ=1.65;
+  const scale=new T.Vector2(pixelsX/canvas.width,pixelsZ/canvas.height);
+  ctx.setTransform(pixelsX,0,0,pixelsZ,850*pixelsX,570*pixelsZ);
   ctx.fillStyle='black';
-  ctx.fillRect(-850,-570,683,911);
+  ctx.fillRect(-850,-570,canvas.width/pixelsX,canvas.height/pixelsZ);
   ctx.lineJoin=ctx.lineCap='round';
   ctx.globalCompositeOperation='lighten';
   for(const path of paths){
@@ -43,7 +44,7 @@ export function streetWear(paths){
 
 // A single shared set of pole and lamp parts. The spans follow the street
 // only where both endpoints and the intervening line clear the buildings.
-export function addStreetLights({scene,paths,west,pose,nearest,ground,occupied,night,wear,junctionHeight}){
+export function addStreetLights({scene,paths,west,westEnd,pose,nearest,ground,occupied,night,wear,junctionHeight}){
   const posts=[],wires=[],pieces=[],bulbs=[];
   const up=new T.Vector3(0,1,0),dummy=new T.Object3D();
   function beam(a,b,width,color){
@@ -54,22 +55,29 @@ export function addStreetLights({scene,paths,west,pose,nearest,ground,occupied,n
     dummy.updateMatrix();
     pieces.push([dummy.matrix.clone(),color]);
   }
-  // Use the same -1 route index as roadPose. Stop at the town boundary.
+  // Use the same -1 route index as roadPose. End the run at the last settled block.
   for(const [i,path] of [[-1,west],...paths.entries()]){
     const highway=i===-1;
     const {width,kind}=path[0];
     if(kind==='path'||path.at(-1).distance<45) continue;
     const interval=highway?30:i===0?27:39;
     const start=highway?24:14+i%5*3;
-    const end=Math.min(path.at(-1).distance-6,highway?420:600);
+    const end=Math.min(path.at(-1).distance-6,highway?westEnd:600);
     let last=null;
-    for(let station=start;station<end;station+=interval){
+    const stations=[];
+    for(let d=start;d<end;d+=interval) stations.push(d);
+    if(highway){
+      // Keep the final light beside the last house, even after a bridge span.
+      if(end-stations.at(-1)<17) stations.pop();
+      stations.push(end);
+    }
+    for(const station of stations){
       // Shift along the same verge before changing sides at a driveway.
       const preferred=highway?(last?.side??-1):1;
       site: for(const side of [preferred,-preferred]){
         for(const shift of highway?[0,-4,4,-8,8]:[0]){
           const d=station+shift;
-          if(highway&&(d>=end||Math.abs(d-12)<9||Math.abs(d-105)<9)) continue;
+          if(highway&&(d>end||Math.abs(d-12)<9||Math.abs(d-105)<9)) continue;
           const center=pose(d,0,i);
           if(!highway&&(center.x< -828||center.z< -510||center.z>80)) continue;
           const {x,z}=pose(d,side*(width+(highway?1.55:1.05)),i);

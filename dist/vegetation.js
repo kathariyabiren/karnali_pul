@@ -126,7 +126,7 @@ function makeTemplate(kind,detailed){
   return tree;
 }
 
-export function addVegetation({scene,sampleGround,random,skyUniforms,plantings,regionalTrees,nearVerge}){
+export function addVegetation({scene,atFooting,sampleGround,random,skyUniforms,plantings,regionalTrees,nearVerge}){
   const surface=new T.MeshStandardMaterial({vertexColors:true,roughness:.93});
   const foliage=new T.MeshStandardMaterial({vertexColors:true,roughness:.93,
     side:T.DoubleSide,map:leafSpray(),alphaTest:.36});
@@ -136,6 +136,7 @@ export function addVegetation({scene,sampleGround,random,skyUniforms,plantings,r
   const tiles=new Map();
   function addPlant(kind,plant,regional=false){
     const {x,y,z,height}=plant;
+    if(atFooting(x,z)) return;
     const span=regional?420:cellSize;
     const tileX=Math.floor(x/span), tileZ=Math.floor(z/span);
     const key=(regional?'regional:':'')+tileX+','+tileZ;

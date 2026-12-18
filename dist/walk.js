@@ -1,3 +1,4 @@
+import {buildTransmission} from './transmission.js?v=glass-rings';
 import {finish,headlamp,tailLamp} from './surface-detail.js';
 import * as T from 'three';
 import {addGroundTiles} from './ground-tiles.js';
@@ -7,10 +8,10 @@ import {createSceneAudio} from './scene-audio.js?v=first-person-drive';
 import {createTouchDial} from './touch-dial.js?v=move-and-look';
 import {monitorMobileQuality} from './mobile-quality.js';
 import {addCloudShadows,addTerrainDetail,cloudShadowSource,createSkyMaterial} from './landscape.js?v=valley-detail';
-import {addVegetation} from './vegetation.js?v=open-canopy';
+import {addVegetation} from './vegetation.js?v=power-line';
 import {createBoat,raftLength,raftWidth} from './boat.js?v=valley-detail';
 import {createBoat as createMotorboat} from './motorboat.js?v=valley-detail';
-import {addPavementDetail,buildApproaches,setPavementUV} from './approaches.js?v=highway-lamps';
+import {addPavementDetail,buildApproaches,setPavementUV} from './approaches.js?v=last-house';
 import {createBazarActivity} from './bazar-activity.js?v=scene-batches';
 import {buildChisapani} from './town.js?v=market-displays';
 import {createIrrigationIntake} from './irrigation.js?v=scene-batches';
@@ -972,9 +973,16 @@ async function runWalkthrough(){
     setTerrainUV:(buffer,index,x,z)=>buffer.setXY(index,worldToU(x,z)/gridWidth,1-worldToV(x,z)/gridHeight)});
 
   const streetGround=(x,z)=>highways.fillHeight(x,z,meshHeight(x,z));
+  function projectSite(lat,lon){
+    const metres=tileCount*256*pixelMeters/(2*Math.PI);
+    const east=(lon-longitude)*Math.PI/180*metres;
+    const south=(Math.asinh(Math.tan(radians))-Math.asinh(Math.tan(lat*Math.PI/180)))*metres;
+    return {x:east*axisEast+south*axisSouth,z:-east*axisSouth+south*axisEast};
+  }
+  const transmission=buildTransmission(scene,projectSite,streetGround);
   const townContains=await buildChisapani({scene,contactMap,night:sky.material.uniforms.night,footprints:mapData.buildings,
     heightAt:streetGround,
-    roadNear:highways.nearest,fitFootprint:highways.fitBuildingFootprint,random});
+    roadNear:highways.nearest,fitFootprint:lot=>highways.fitBuildingFootprint(lot,transmission.footprints),random});
   function sampleVegetationGround(x,z){
     if(irrigation.contains(x,z)||(Math.abs(z)<15&&x>xStart-55&&x<xEnd+55)) return null;
     const road=highways.nearest(x,z);
@@ -1172,7 +1180,7 @@ async function runWalkthrough(){
   groveCells.clear();
   regionalTrees.sort((a,b)=>a.priority-b.priority);
   regionalTrees.length=Math.min(regionalTrees.length,3200);
-  const updateVegetation=addVegetation({scene,sampleGround:sampleVegetationGround,random,plantings,regionalTrees,nearVerge,
+  const updateVegetation=addVegetation({scene,atFooting:transmission.atFooting,sampleGround:sampleVegetationGround,random,plantings,regionalTrees,nearVerge,
     skyUniforms:sky.material.uniforms});
   vergeCells.clear();
 
@@ -1831,6 +1839,16 @@ async function runWalkthrough(){
     flightPosition.set(-410,620,310);
     camera.position.copy(flightPosition);
     camera.lookAt(-220,-1,1570);
+    yaw=camera.rotation.y;
+    pitch=camera.rotation.x;
+    keys.clear();
+    canvas.focus({preventScroll:true});
+  });
+  $('#transmission-view').addEventListener('click',()=>{
+    const {west,east}=transmission;
+    flightPosition.copy(west).add(new T.Vector3(-29,39,-49));
+    camera.position.copy(flightPosition);
+    camera.lookAt(west.clone().lerp(east,.018).addScaledVector(up,21));
     yaw=camera.rotation.y;
     pitch=camera.rotation.x;
     keys.clear();
