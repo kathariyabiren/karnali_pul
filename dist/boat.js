@@ -1,3 +1,4 @@
+import {finish} from './surface-detail.js';
 import * as T from 'three';
 
 // Saturn RD365XL nominal dimensions in metres.
@@ -16,10 +17,10 @@ function section(angle){
 export function createBoat(){
   const raft=new T.Group();
   const material=(color,options={})=>new T.MeshStandardMaterial({color,roughness:.62,...options});
-  const pvc=material(0x286baf,{roughness:.46});
-  const trim=material(0x4b86bc);
+  const pvc=finish(material(0x286baf,{roughness:.46}),'vinyl',true);
+  const trim=finish(material(0x4b86bc),'vinyl',true);
   const black=material(0x252925,{roughness:.81});
-  const floor=material(0x909590);
+  const floor=finish(material(0x909590),'vinyl',true);
   const hardware=material(0x8d9590,{metalness:.65,roughness:.35});
   function addMesh(geometry,surface,x=0,y=0,z=0){
     const mesh=new T.Mesh(geometry,surface);

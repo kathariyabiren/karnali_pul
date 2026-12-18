@@ -71,7 +71,7 @@
   <details class="about">
     <summary>About the Karnali Bridge</summary>
     <h2>The bridge</h2>
-    <p>The Karnali Bridge at Chisapani carries the Mahendra Highway across the Karnali River, connecting Kailali district to Bardiya district in western Nepal. The crossing in this tour is about 500 metres long. [Add 1 to 3 facts here: year built, bridge type, why it matters to the region.]</p>
+    <p>The Karnali Bridge at Chisapani carries the Mahendra Highway across the Karnali River, connecting Kailali district to Bardiya district in western Nepal. The 500-metre cable-stayed bridge opened in 1993. Beyond the west entrance, Chisapani Bazar is known for restaurants serving Karnali river fish.</p>
     <h2>About this project</h2>
     <p>Karnali Bridge Walk is a free interactive 3D tour of the bridge and its surroundings. You can walk across, drive a car, fly over the river, or ride a boat, and switch between sunrise, afternoon, sunset and night. Viewpoints include Chisapani Bazar, the Mahendra Highway, the irrigation intake and the main canal.</p>
     <p>Terrain and imagery are built from open data: Copernicus Sentinel, Mapzen elevation, Copernicus DEM and OpenStreetMap.</p>
@@ -154,7 +154,7 @@
   if (location.protocol === 'file:') {
     showStartupError('Open the game through a local web server. See the README for the launch command.');
   } else {
-    import('./walk.js?v=wandering-herd').catch(error => {
+    import('./walk.js?v=west-entrance').catch(error => {
       console.error(error);
       const detail = error instanceof Error ? error.message : 'A required game file failed to load.';
       showStartupError(`The 3D scene could not load. ${detail}`);

@@ -1,3 +1,4 @@
+import {detailField} from './surface-detail.js';
 import * as T from 'three';
 
 export const noiseSource = `
@@ -131,12 +132,15 @@ export function createSkyMaterial(sun){
 
           vec2 lower=lowCloudCoordinates(cameraPosition,d,time);
           float density=cloudDensity(lower,1.);
-          float coverage=smoothstep(.49,.62,density)*fade;
+          float wisps=valueNoise(rotateNoise(lower)*16.+density*3.);
+          density+=(wisps-.5)*.045*fade;
+          float coverage=smoothstep(.49,.64,density)*fade;
           if(coverage>.001){
             float lit=clamp(.50+(density-cloudDensity(lower+sun.xz*.23,1.))*3.4,0.,1.);
             vec3 shade=mix(vec3(.36,.45,.57),vec3(.56,.64,.72),lit);
             vec3 cloud=mix(shade*cloudTint,cloudLight,lit*.76+.13);
             cloud=mix(horizonTint,cloud,smoothstep(.035,.3,d.y));
+            cloud+=cloudLight*pow(glow,9.)*.24*(1.-coverage);
             color=mix(color,cloud,coverage*.94);
           }
         }
@@ -147,11 +151,13 @@ export function createSkyMaterial(sun){
   });
 }
 
-export function addTerrainDetail(surface,riverMask){
+export function addTerrainDetail(surface,riverMask,contactMap){
   // The satellite image provides land cover. These metre-scale layers
   // restore local contrast below the resolution of the original mosaic.
   surface.onBeforeCompile=shader=>{
     shader.uniforms.riverTerrainMask={value:riverMask};
+    shader.uniforms.landField={value:detailField};
+    shader.uniforms.townShade={value:contactMap};
     shader.vertexShader=`
       varying vec3 detailPosition;
       varying float terrainSlope;
@@ -165,7 +171,7 @@ export function addTerrainDetail(surface,riverMask){
     shader.fragmentShader=`
       varying vec3 detailPosition;
       varying float terrainSlope;
-      uniform sampler2D riverTerrainMask;
+      uniform sampler2D riverTerrainMask,landField,townShade;
       ${noiseSource}
 
       float crownRelief(vec2 p){
@@ -222,14 +228,18 @@ export function addTerrainDetail(surface,riverMask){
       // crown clusters resolve into uneven canopy heights as the camera nears.
       vec2 forestDomain=brokenSlope+vec2(landVariation*7.,clearings*4.);
       float groves=valueNoise(forestDomain*.093);
-      float foliage=crownRelief(forestDomain*.24);
+      vec3 ridgeDetail=texture2D(landField,forestDomain/139.).rgb-.5;
+      vec3 soilDetail=texture2D(landField,rotateNoise(land)/5.7).rgb-.5;
+      float foliage=crownRelief(forestDomain*.24+ridgeDetail.r*.32);
       float canopyGroups=valueNoise(forestDomain*.158+vec2(4.8,9.2));
       float needles=valueNoise(land*.91);
       float forestLight=.79+.30*groves+.14*landVariation
-        +(.55-foliage)*.16*crownFade+(needles-.5)*.11*fineFade
+        +(foliage-.53)*.48*crownFade+(needles-.5)*.11*fineFade
         +(canopyGroups-.5)*hillside*.31;
 
-      float steepness=smoothstep(.055,.29,terrainSlope);
+      forestLight+=hillside*(ridgeDetail.r*.71+ridgeDetail.g*.51)
+        +soilDetail.r*.32;
+      float steepness=smoothstep(.038,.24,terrainSlope);
       float rock=steepness*(1.-cover*.92);
       float faults=valueNoise(brokenSlope*.038);
       float brokenRock=smoothstep(.28,.78,valueNoise(brokenSlope*vec2(.036,.084)));
@@ -259,6 +269,11 @@ export function addTerrainDetail(surface,riverMask){
       float openHeight=(chips-.5)*.10*crownFade+(scree-.23)*(.075+loose*.095)*fineFade
         +rock*(ledges-.5)*(.24+.25*crag)*crownFade;
       float surfaceHeight=mix(openHeight,forestHeight,cover);
+      vec2 cliff=vec2(bedding.x*.42,detailPosition.y*.024+bedding.x*.053);
+      vec3 strata=texture2D(landField,cliff+faults*.13).rgb-.5;
+      bareLight+=rock*(strata.r*.75+strata.g*.42)+dot(soilDetail,vec3(.38,.26,.16));
+      surfaceHeight+=rock*strata.r*.25+dot(soilDetail,vec3(.021,.008,.002));
+      forestLight=clamp(forestLight,.42,1.55);
       vec3 rockTint=mix(vec3(.83,.91,1.05),vec3(1.17,1.045,.86),ledges);
       vec3 weatheredTint=mix(vec3(.95,.98,1.035),vec3(1.08,1.03,.91),weathering);
       rockTint*=mix(vec3(1.),weatheredTint,hillside);
@@ -266,6 +281,18 @@ export function addTerrainDetail(surface,riverMask){
       vec3 forests=diffuseColor.rgb*forestLight*canopyTint;
       vec3 openGround=diffuseColor.rgb*bareLight*mix(vec3(1.),rockTint,rock*.68);
       diffuseColor.rgb=mix(openGround,forests,cover);
+      // Exposed alluvium and damp sand along the waterline.
+      float downstream=max(0.,land.y-220.);
+      float aboveWater=detailPosition.y-(2.-land.y*.0027+.0012*downstream*downstream/(downstream+350.));
+      float shore=(1.-smoothstep(.6,5.,aboveWater))*(1.-cover);
+      float wetSand=1.-smoothstep(.08,.84,aboveWater+soilDetail.r*.32);
+      diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.28,.26,.217)*(1.+soilDetail.r),shore*.38);
+      diffuseColor.rgb*=1.-.38*wetSand*shore;
+      surfaceHeight+=shore*(soilDetail.g*.043+soilDetail.b*.009);
+      vec2 townUV=(land+vec2(944.,440.))/640.;
+      float shadeMask=texture2D(townShade,vec2(townUV.x,1.-townUV.y)).r;
+      vec2 townEdge=min(townUV,1.-townUV);
+      diffuseColor.rgb*=mix(1.,shadeMask,smoothstep(0.,.018,min(townEdge.x,townEdge.y)));
       if(riverSurface.b>.01){
         float aggregate=valueNoise(land*2.7);
         float bars=valueNoise(land*vec2(.082,.037));

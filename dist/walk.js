@@ -1,17 +1,19 @@
+import {finish,headlamp,tailLamp} from './surface-detail.js';
 import * as T from 'three';
+import {addGroundTiles} from './ground-tiles.js';
 import {canalTerrainOffsets,canalTerrainRows,canalTerrainSpacing,canalTerrainStart} from './map/canal-elevation.js';
-import {createDrive} from './drive.js?v=analog-throttle';
+import {createDrive} from './drive.js?v=valley-detail';
 import {createSceneAudio} from './scene-audio.js?v=first-person-drive';
 import {createTouchDial} from './touch-dial.js?v=move-and-look';
 import {monitorMobileQuality} from './mobile-quality.js';
-import {addCloudShadows,addTerrainDetail,cloudShadowSource,createSkyMaterial} from './landscape.js?v=floodplain-groves';
-import {addVegetation} from './vegetation.js?v=canopy-and-cattle';
-import {createBoat,raftLength,raftWidth} from './boat.js?v=blue-rd365xl';
-import {createBoat as createMotorboat} from './motorboat.js';
-import {addPavementDetail,buildApproaches,setPavementUV} from './approaches.js?v=free-walk';
-import {createBazarActivity} from './bazar-activity.js?v=wandering-herd';
-import {buildChisapani} from './town.js?v=stable-building-depth';
-import {createIrrigationIntake} from './irrigation.js?v=seam-overlap';
+import {addCloudShadows,addTerrainDetail,cloudShadowSource,createSkyMaterial} from './landscape.js?v=valley-detail';
+import {addVegetation} from './vegetation.js?v=open-canopy';
+import {createBoat,raftLength,raftWidth} from './boat.js?v=valley-detail';
+import {createBoat as createMotorboat} from './motorboat.js?v=valley-detail';
+import {addPavementDetail,buildApproaches,setPavementUV} from './approaches.js?v=open-canopy';
+import {createBazarActivity} from './bazar-activity.js?v=scene-batches';
+import {buildChisapani} from './town.js?v=market-displays';
+import {createIrrigationIntake} from './irrigation.js?v=scene-batches';
 
 const $ = selector => document.querySelector(selector);
 const scene = new T.Scene();
@@ -47,23 +49,41 @@ scene.add(sun,ambient);
 const sky = new T.Mesh(new T.SphereGeometry(10500,40,24),createSkyMaterial(sunDirection));
 scene.add(sky);
 
-// Directions are in bridge coordinates. Sunrise and sunset light opposite banks.
+// Capture the actual sky once per lighting preset for indirect light and
+// glossy reflections on paint, metalwork, windscreens and wet surfaces.
+const skyProbeScene=new T.Scene();
+skyProbeScene.add(new T.Mesh(sky.geometry,sky.material));
+const skyTarget=new T.WebGLCubeRenderTarget(64);
+const skyProbe=new T.CubeCamera(1,12000,skyTarget);
+scene.environment=skyTarget.texture;
+
+const latitude=28.64042, longitude=81.28458;
+const axisEast=.750/Math.hypot(.750,.661), axisSouth=.661/Math.hypot(.750,.661);
+// Representative equinox day in local solar time. Convert east/north/up
+// into the same bridge coordinates used to register the DEM and imagery.
+function daylightDirection(hour){
+  const angle=(hour-12)*Math.PI/12;
+  const east=-Math.sin(angle);
+  const south=Math.sin(latitude*Math.PI/180)*Math.cos(angle);
+  const up=Math.cos(latitude*Math.PI/180)*Math.cos(angle);
+  return [east*axisEast+south*axisSouth,up,-east*axisSouth+south*axisEast];
+}
 const lighting={
   sunrise:{
-    direction:[.75,.13,-.66], sun:[0xffb981,2.0], ambient:[0xa7bcf0,0x8a6859,.94],
+    direction:daylightDirection(6.5), sun:[0xffb981,2.0], ambient:[0xa7bcf0,0x8a6859,.94],
     fog:[0xb7a9ad,.00047], horizonTint:[.59,.38,.33], zenithTint:[.063,.17,.36],
     glowTint:[.56,.22,.07], diskTint:[1,.72,.40], cloudTint:[1.03,.72,.72],
     cloudLight:[1,.72,.57], haloFalloff:10, waterLight:.72, glint:[.92,.55,.30]
   },
   afternoon:{
-    direction:[-.64,.49,.59], sun:[0xffe7c7,2.80], ambient:[0xd1e4f8,0x92836b,1.73],
+    direction:daylightDirection(14.75), sun:[0xffe7c7,2.80], ambient:[0xd1e4f8,0x92836b,1.73],
     exposure:1.10,
-    fog:[0xa9bcc9,.00037], horizonTint:[.57,.70,.81], zenithTint:[.075,.248,.53],
+    fog:[0xa9bfce,.00048], horizonTint:[.57,.70,.81], zenithTint:[.075,.248,.53],
     glowTint:[.24,.13,.055], diskTint:[.98,.79,.54], cloudTint:[1,1,1],
     cloudLight:[.94,.93,.88], haloFalloff:14, waterLight:1.08, glint:[.87,.68,.43]
   },
   sunset:{
-    direction:[-.75,.095,.66], sun:[0xff9a67,1.78], ambient:[0x9bace4,0x87635f,.79],
+    direction:daylightDirection(17.5), sun:[0xff9a67,1.78], ambient:[0x9bace4,0x87635f,.79],
     fog:[0xa18c9e,.00046], horizonTint:[.55,.245,.18], zenithTint:[.049,.079,.225],
     glowTint:[.72,.22,.048], diskTint:[1,.56,.27], cloudTint:[.88,.51,.59],
     cloudLight:[1,.59,.41], haloFalloff:8, waterLight:.59, glint:[.94,.43,.20]
@@ -96,6 +116,10 @@ function applyLighting(time){
   }
   uniforms.haloFalloff.value=preset.haloFalloff;
   uniforms.night.value=time==='night'?1:0;
+  headlamp.emissiveIntensity=uniforms.night.value?2.4:.04;
+  tailLamp.emissiveIntensity=uniforms.night.value?1.15:.025;
+  skyProbe.update(renderer,skyProbeScene);
+  scene.environmentIntensity=.15;
   waterLight.value=preset.waterLight;
   waterGlint.value.fromArray(preset.glint);
   if(time==='afternoon') waterHaze.value.setRGB(.40,.51,.59);
@@ -122,13 +146,13 @@ function grade(x){
 const deckSurface=(x,z)=>grade(x)-.015*Math.abs(z);
 const material = (color, extra) => new T.MeshStandardMaterial({color,...extra});
 const cube = new T.BoxGeometry();
-const concrete = material(0x9e9a86);
-const steel = material(0xb7c99e,{metalness:.19,roughness:.67});
-const rail = material(0xb4b1aa,{metalness:.43,roughness:.46});
+const concrete = finish(material(0x9e9a86),'concrete');
+const steel = finish(material(0xb7c99e,{metalness:.19,roughness:.67}),'paint');
+const rail = finish(material(0xb4b1aa,{metalness:.43,roughness:.46}),'metal');
 const stay = material(0xa6a6a0,{metalness:.25});
 const joint = material(0x504d45);
 const towerSeam = material(0x6b8477);
-const towerSplice = material(0xaabf97,{metalness:.19,roughness:.67});
+const towerSplice = finish(material(0xaabf97,{metalness:.19,roughness:.67}),'paint');
 const towerFastener = material(0x97af88,{metalness:.23,roughness:.62});
 const marker = material(0xb45634);
 const markerShape = new T.SphereGeometry(1,10,7);
@@ -159,7 +183,7 @@ function beam(surface,a,b,width,round=false){
   piece(round?cylinder:cube,surface,...center,width,length,width,q);
 }
 // Kawasaki as-built drawings, part 2 pp. 19–20 and part 3 pp. 12–13.
-const anchorPaint=material(0x91aa92,{metalness:.32,roughness:.58});
+const anchorPaint=finish(material(0x91aa92,{metalness:.32,roughness:.58}),'paint');
 const anchorPin=material(0x758e7d,{metalness:.48,roughness:.54});
 const cableCover=material(0x282a2a,{metalness:.16,roughness:.7});
 const pinHead=new T.CylinderGeometry(1,1,1,12);
@@ -357,10 +381,18 @@ function deckStrip(start,end,left,right,surface,offset=0,downward=false){
 const roadway=material(0xffffff,{map:roadTexture(),roughness:1});
 addPavementDetail(roadway);
 const configurePavement=roadway.onBeforeCompile;
+roadway.customProgramCacheKey=()=>'bridge-lane-markings';
 // Nepal Department of Roads Traffic Signs Manual, F5 (rural) and F9.
 // Paint is shaded as part of the crowned pavement and receives bridge shadows.
 roadway.onBeforeCompile=shader=>{
   configurePavement.call(roadway,shader);
+  shader.uniforms.lampsOn=sky.material.uniforms.night;
+  shader.fragmentShader='uniform float lampsOn;\n'+shader.fragmentShader.replace('#include <emissivemap_fragment>',`
+    #include <emissivemap_fragment>
+    float endDistance=min(abs(roadPosition.x+318.),abs(roadPosition.x-166.));
+    vec2 lampOffset=vec2(endDistance,abs(roadPosition.y)-4.18);
+    totalEmissiveRadiance+=vec3(.145,.110,.066)*lampsOn*exp(-dot(lampOffset,lampOffset)/42.);
+  `);
   shader.vertexShader=`
     varying vec2 roadPosition;
     ${shader.vertexShader}
@@ -441,11 +473,34 @@ function towerOffset(height){
 }
 // Splice locations and bolt spacing are visual estimates. The inspection
 // photos document tower panel joints and splice plates under the crossbeams.
-function addTowerSplice(center,horizontal,normal,width){
+// The 2020 site inspection noted coating wear around the underside splices.
+function undersideSpliceMaterial(){
+  const sheet=document.createElement('canvas');
+  sheet.width=512;
+  sheet.height=96;
+  const ctx=sheet.getContext('2d');
+  ctx.fillStyle='#aabf97';
+  ctx.fillRect(0,0,sheet.width,sheet.height);
+  // Keep wear concentrated along the plate edges and out of the scenery RNG.
+  let state=2063;
+  const sample=()=>((state=(Math.imul(state,1664525)+1013904223)>>>0)/4294967296);
+  for(let i=0;i<440;i++){
+    const x=sample()*sheet.width;
+    const inset=sample()**3*11;
+    const y=sample()<.5?inset:sheet.height-inset;
+    ctx.fillStyle=i%3?'rgba(112,86,63,.38)':'rgba(112,119,91,.45)';
+    ctx.fillRect(x,y,1+sample()**2*15,1+sample()*3);
+  }
+  const map=new T.CanvasTexture(sheet);
+  map.colorSpace=T.SRGBColorSpace;
+  return material(0xffffff,{map,roughness:.82,metalness:.12});
+}
+const undersideSplice=undersideSpliceMaterial();
+function addTowerSplice(center,horizontal,normal,width,finish=towerSplice){
   const across=new T.Vector3().crossVectors(horizontal,normal);
   const rotation=new T.Quaternion().setFromRotationMatrix(new T.Matrix4().makeBasis(horizontal,normal,across));
   const plate=center.clone().addScaledVector(normal,.010);
-  piece(cube,towerSplice,plate.x,plate.y,plate.z,width,.030,.61,rotation);
+  piece(cube,finish,plate.x,plate.y,plate.z,width,.030,.61,rotation);
   const columns=Math.max(2,Math.round(width/.24));
   for(const row of [-.22,-.09,.09,.22]){
     for(let column=0;column<columns;column++){
@@ -524,6 +579,7 @@ for(const side of [-1,1]){
     beam(lamp,[x,y,side*5.3],[x,y+6,side*5.3],.075,true);
     beam(lamp,[x,y+6,side*5.3],[x,y+6.42,side*4.30],.055,true);
     box(lamp,x,y+6.40,side*4.18,.28,.12,.47);
+    box(headlamp,x,y+6.32,side*4.18,.24,.045,.42);
   }
 }
 // Part 3 page 11 shows the two longitudinal stringers between the trusses.
@@ -538,6 +594,10 @@ for(const z of [-1.65,1.65]){
 for(let x=xStart;x<=xEnd;x+=5){
   const y=grade(x);
   sectionBeam(steel,[x,y-.61,-trussOffset],[x,y-.61,trussOffset],trussSection.floor);
+  // Part 3 p.11: the two knee braces terminate on a shared central
+  // gusset, with a short horizontal tie just above the bottom chord.
+  box(steel,x,y+bottomChord+.26,0,.022,.49,1.60);
+  box(steel,x,y+bottomChord+.49,0,.21,.055,1.44);
   sectionBeam(steel,[x,y+bottomChord,-trussOffset],[x,y+bottomChord,trussOffset],trussSection.crossTie);
   for(const side of [-1,1]){
     sectionBeam(steel,[x,y-.99,side*4.22],[x,y+bottomChord+.24,side*.70],trussSection.bottomBrace);
@@ -556,6 +616,21 @@ for(let x=xStart;x<=xEnd;x+=5){
 const deepChord=bottomChord-3.6;
 for(const side of [-1,1]){
   const z=side*trussOffset;
+  // Part 3 p.20: two subpanels on either side of the PP97 low node.
+  // Their lower ends sit on the existing sloping main diagonals.
+  for(const direction of [-1,1]){
+    const at=(fraction,h)=>{
+      const x=165+direction*5*fraction;
+      return [x,grade(x)+h,z];
+    };
+    const inside=at(1/3,bottomChord+1);
+    const outside=at(2/3,bottomChord+2);
+    sectionBeam(steel,inside,at(1/3,topChord),trussSection.vertical);
+    sectionBeam(steel,outside,at(2/3,topChord),trussSection.vertical);
+    sectionBeam(steel,inside,at(.12,topChord),trussSection.vertical);
+    sectionBeam(steel,outside,at(1/3,topChord),trussSection.vertical);
+    for(const point of [inside,outside]) box(steel,...point,.43,.35,.27);
+  }
   sectionBeam(steel,[150,grade(150)+bottomChord,z],[155,grade(155)+deepChord,z],trussSection.deep);
   for(let x=155;x<=175;x+=5){
     const base=[x,grade(x)+deepChord,z];
@@ -576,7 +651,7 @@ for(const [top,bottom,length] of [[91.5,87.0,3.55],[45.7,39.7,3.78]]){
   box(steel,0,deck+height,0,length,top-bottom,towerOffset(height)*2);
   for(const side of [-1,1]){
     addTowerSplice(new T.Vector3(0,deck+bottom,side*(towerOffset(height)-2.25)),
-      new T.Vector3(1,0,0),new T.Vector3(0,-1,0),length-.18);
+      new T.Vector3(1,0,0),new T.Vector3(0,-1,0),length-.18,undersideSplice);
   }
 }
 const upperTie=-.62, lowerTie=-3.29;
@@ -647,13 +722,11 @@ async function runWalkthrough(){
   // metres at Chisapani and rotate the grid into the deck's local axes.
   const gridWidth=1024, gridHeight=1280, sampleStep=4;
   const columns=gridWidth/sampleStep, rows=gridHeight/sampleStep;
-  const latitude=28.64042, longitude=81.28458;
   const radians=latitude*Math.PI/180;
   const tileCount=2**14;
   const pixelMeters=2*Math.PI*6378137*Math.cos(radians)/(tileCount*256);
   const originU=((longitude+180)/360*tileCount-11890)*256;
   const originV=((1-Math.asinh(Math.tan(radians))/Math.PI)/2*tileCount-6828)*256;
-  const axisEast=.750/Math.hypot(.750,.661), axisSouth=.661/Math.hypot(.750,.661);
   // Match the existing stage at the bridge and intake, then ease onto
   // the lower-gradient gravel reach downstream.
   const downstreamGradeStart=220, gradeTransition=350;
@@ -858,10 +931,13 @@ async function runWalkthrough(){
   highways.clearJunctionTerrain(clearRoadSurface);
   geo.computeVertexNormals();
   const terrain=new T.Mesh(geo,material(0xffffff,{map:satellite,roughness:1}));
-  addTerrainDetail(terrain.material,waterMask);
+  const contactCanvas=document.createElement('canvas');
+  contactCanvas.width=contactCanvas.height=1024;
+  const contactMap=new T.CanvasTexture(contactCanvas);
+  addTerrainDetail(terrain.material,waterMask,contactMap);
   addCloudShadows(terrain.material,sky.material.uniforms);
-  terrain.receiveShadow=true;
-  scene.add(terrain);
+  terrain.name='Valley terrain';
+  addGroundTiles(scene,terrain,1280);
   const irrigation=createIrrigationIntake({scene,terrain:terrain.material,groundHeight:meshHeight,
     riverLevel:waterLevel,clock:sky.material.uniforms.time,
     stairAccessHeight(x,z){
@@ -895,7 +971,7 @@ async function runWalkthrough(){
     terrainSurface:terrain.material,
     setTerrainUV:(buffer,index,x,z)=>buffer.setXY(index,worldToU(x,z)/gridWidth,1-worldToV(x,z)/gridHeight)});
 
-  const townContains=await buildChisapani({scene,footprints:mapData.buildings,
+  const townContains=await buildChisapani({scene,contactMap,night:sky.material.uniforms.night,footprints:mapData.buildings,
     heightAt:meshHeight,
     roadNear:highways.nearest,fitFootprint:highways.fitBuildingFootprint,random});
   function sampleVegetationGround(x,z){
@@ -908,8 +984,7 @@ async function runWalkthrough(){
     const red=landPixels[index],green=landPixels[index+1],blue=landPixels[index+2];
     if(green<red+3||green<blue+8||green>135||maskPixels[index]>32) return null;
     if(y<waterLevel(z)+5||rise>56) return null;
-    return {y,cover:T.MathUtils.clamp((green-red-3)/15,0,1),shrub:rise>28||green-red<7||y<waterLevel(z)+13,
-      roadside:Boolean(road&&road.distance<27)};
+    return {y,cover:T.MathUtils.clamp((green-red-3)/15,0,1),shrub:rise>28||green-red<7||y<waterLevel(z)+13};
   }
   // Photo-guided groves: dense on the upstream bank, open at the
   // market junction, and scattered along back streets toward the hillside.
@@ -933,7 +1008,17 @@ async function runWalkthrough(){
       bazarTreeLocations.push([cx+dx,cz+dz,height]);
     }
   }
-  const plantings=[];
+  const plantings=[],vergeCells=new Map();
+  // All exclusion radii are <= 6 m. Check only cells touched by the search.
+  function nearVerge(x,z,radiusSquared){
+    for(let i=Math.floor((x-6)/32);i<=Math.floor((x+6)/32);i++){
+      for(let j=Math.floor((z-6)/32);j<=Math.floor((z+6)/32);j++){
+        const trees=vergeCells.get(i+','+j);
+        if(trees?.some(tree=>(tree.x-x)**2+(tree.z-z)**2<radiusSquared)) return true;
+      }
+    }
+    return false;
+  }
   const seededVergeRandom=seed=>()=>{
     seed=(Math.imul(seed,1664525)+1013904223)>>>0;
     return seed/4294967296;
@@ -943,19 +1028,94 @@ async function runWalkthrough(){
     ...highways.highwayVergeSites(vergeRandom),
     ...highways.highwayVergeSites(seededVergeRandom(5479),.48)
   ];
-  for(const [x,z,height] of [...bazarTreeLocations,...highwayTreeLocations]){
-    const ground=sampleTerrainMesh(x,z);
-    const road=highways.nearest(x,z);
-    if(!ground||ground.y<waterLevel(z)+2||ground.rise>26||maskPixels[ground.index]>=128||
-      irrigation.contains(x,z)||(road&&road.distance<road.width+5)||
-      plantings.some(tree=>(tree.x-x)**2+(tree.z-z)**2<30)) continue;
-    const clearance=height*.28;
-    if([[0,0],[clearance,0],[-clearance,0],[0,clearance],[0,-clearance]]
-      .some(([dx,dz])=>townContains(x+dx,z+dz))) continue;
-    const index=plantings.length;
-    plantings.push({x,y:ground.y,z,height,kind:3,angle:index*2.4,
-      width:.88+(index%4)*.12,brightness:.92+(index%4)*.055,roadside:Boolean(road&&road.distance<31)});
+  function plantVerge(sites,west=false){
+    for(const [x,z,height] of sites){
+      const ground=sampleTerrainMesh(x,z);
+      const road=highways.nearest(x,z);
+      if(!ground||ground.y<waterLevel(z)+2||ground.rise>26||maskPixels[ground.index]>=128||
+        irrigation.contains(x,z)||(road&&road.distance<road.width+5)||
+        nearVerge(x,z,30)) continue;
+      const clearance=height*(west?.38:.28);
+      if([[0,0],[clearance,0],[-clearance,0],[0,clearance],[0,-clearance]]
+        .some(([dx,dz])=>townContains(x+dx,z+dz))) continue;
+      const index=plantings.length;
+      plantings.push({x,y:west?highways.fillHeight(x,z,ground.y):ground.y,z,height,kind:3,angle:index*2.4,
+        width:.88+(index%4)*.12,brightness:.92+(index%4)*.055});
+      const key=Math.floor(x/32)+','+Math.floor(z/32);
+      if(!vergeCells.has(key)) vergeCells.set(key,[]);
+      vergeCells.get(key).push(plantings[index]);
+    }
   }
+  plantVerge([...bazarTreeLocations,...highwayTreeLocations]);
+  plantVerge(highways.westVergeSites(seededVergeRandom(3847)),true);
+  // Small pockets on either side of the west abutment, clear of the sign.
+  plantVerge([
+    [-329,-13,9.6],[-335,-20,7.2],[-358,-16,7.5],
+    [-330,15,8.8]
+  ],true);
+  // Gravel bars and exposed river edges. Use the rendered terrain to seat
+  // each stone, and a separate seed so scenery changes do not move the town.
+  function addRiverStones(){
+    const randomStone=seededVergeRandom(8543);
+    const stoneShape=new T.IcosahedronGeometry(1,1);
+    const pos=stoneShape.attributes.position;
+    for(let i=0;i<pos.count;i++){
+      const x=pos.getX(i),y=pos.getY(i),z=pos.getZ(i);
+      const bulge=1+.13*Math.sin(x*4+y*2)*Math.cos(z*5);
+      pos.setXYZ(i,x*bulge,y*bulge,z*bulge);
+    }
+    stoneShape.computeVertexNormals();
+    const surface=finish(material(0xffffff,{roughness:.96}),'concrete');
+    const stones=new Map();
+    const transform=new T.Object3D();
+    const palette=[0x857e72,0x93938b,0xb3ab97,0x727774,0xbdb49e];
+    for(let i=0;i<7500;i++){
+      const cx=randomStone()*910-455,cz=randomStone()*1510-710;
+      const base=sampleTerrainMesh(cx,cz);
+      if(!base||base.y<waterLevel(cz)-.45||base.y>waterLevel(cz)+3.5) continue;
+      for(let j=0;j<13;j++){
+        const x=cx+(randomStone()-.5)*12,z=cz+(randomStone()-.5)*12;
+        const ground=sampleTerrainMesh(x,z);
+        if(!ground||irrigation.contains(x,z)) continue;
+        const above=ground.y-waterLevel(z);
+        if(above<-.13||above>3.4||landPixels[ground.index+1]>landPixels[ground.index]+6) continue;
+        const road=highways.nearest(x,z);
+        if(road&&road.distance<road.width+2) continue;
+        const key=Math.floor(x/240)+','+Math.floor(z/240);
+        if(!stones.has(key)) stones.set(key,[]);
+        const size=.085+.56*randomStone()**3;
+        transform.position.set(x,ground.y-.08*size,z);
+        transform.scale.set(size,size*(.38+randomStone()*.43),size*(.61+randomStone()*.51));
+        transform.rotation.set(randomStone()*.38,randomStone()*Math.PI,randomStone()*.5);
+        transform.updateMatrix();
+        stones.get(key).push({matrix:transform.matrix.clone(),color:palette[Math.floor(randomStone()*palette.length)]});
+      }
+    }
+    const tint=new T.Color();
+    const distantShape=new T.IcosahedronGeometry(1,0);
+    const bars=[];
+    for(const cluster of stones.values()){
+      const bar=new T.InstancedMesh(stoneShape,surface,cluster.length);
+      cluster.forEach(({matrix,color},i)=>{
+        bar.setMatrixAt(i,matrix);
+        bar.setColorAt(i,tint.setHex(color));
+      });
+      bar.receiveShadow=true;
+      bar.castShadow=true;
+      bar.computeBoundingSphere();
+      bars.push(bar);
+      scene.add(bar);
+    }
+    // Keep the full pebble silhouettes near the observer, using distance
+    // to the nearest edge of each cluster rather than its centre.
+    return position=>{
+      for(const bar of bars){
+        const cutoff=bar.geometry===stoneShape?195:165;
+        bar.geometry=bar.boundingSphere.distanceToPoint(position)<cutoff?stoneShape:distantShape;
+      }
+    };
+  }
+  const updateStones=addRiverStones();
   const regionalTrees=[];
   const groveCells=new Map();
   const treeSpacing=14;
@@ -984,7 +1144,7 @@ async function runWalkthrough(){
         const {index}=ground;
         if(maskPixels[index]>22||maskPixels[index+2]>90||townContains(x,z)) continue;
         const road=highways.nearest(x,z);
-        if((road&&road.distance<road.width+5)||plantings.some(tree=>(tree.x-x)**2+(tree.z-z)**2<36)) continue;
+        if((road&&road.distance<road.width+5)||nearVerge(x,z,36)) continue;
         const red=landPixels[index],green=landPixels[index+1],blue=landPixels[index+2];
         const greenness=T.MathUtils.smoothstep(green-red,3,17)*T.MathUtils.smoothstep(green-blue,7,24);
         const woodland=greenness*(1-T.MathUtils.smoothstep(green,100,145));
@@ -1009,8 +1169,9 @@ async function runWalkthrough(){
   groveCells.clear();
   regionalTrees.sort((a,b)=>a.priority-b.priority);
   regionalTrees.length=Math.min(regionalTrees.length,3200);
-  const updateVegetation=addVegetation({scene,sampleGround:sampleVegetationGround,random,plantings,regionalTrees,
+  const updateVegetation=addVegetation({scene,sampleGround:sampleVegetationGround,random,plantings,regionalTrees,nearVerge,
     skyUniforms:sky.material.uniforms});
+  vergeCells.clear();
 
   // Use the same wet pixels as the shader to determine where a reflection
   // can contribute. The intake is modelled separately and has its own bounds.
@@ -1199,11 +1360,13 @@ async function runWalkthrough(){
         float grade=${nearGrade}-${gradeReduction}*(1.-gradientRatio*gradientRatio);
         vec3 n=normalize(vec3(-slope.x,1.,grade-slope.y));
         float viewNormal=clamp(dot(view,n),0.,1.);
-        float fresnel=.021+.979*pow(1.-viewNormal,5.);
+        // Unresolved ripples scatter reflections at grazing angles.
+        float roughWater=smoothstep(.035,.28,footprint);
+        float fresnel=.026+.90*pow(1.-viewNormal,4.5)*(1.-.32*roughWater);
         float current=noise((p-time*flowScale*driftDirection)*vec2(.065,.034));
         float sediment=noise((p-time*flowScale*driftDirection*1.12)*vec2(.22,.057)+current*.57);
         float shallow=1.-smoothstep(.49,.98,channel.g);
-        vec3 deep=mix(vec3(.023,.083,.072),vec3(.049,.132,.109),current);
+        vec3 deep=mix(vec3(.015,.092,.105),vec3(.038,.173,.179),current);
         vec3 gravelTint=mix(vec3(.212,.225,.147),vec3(.246,.241,.183),reach);
         vec3 color=mix(deep,gravelTint,shallow*.70);
         color+=vec3(.052,.067,.042)*(sediment-.5)*.55;
@@ -1217,7 +1380,7 @@ async function runWalkthrough(){
         vec2 reflectionUV=projected+vec2(-slope.x,slope.y)*distortion;
         vec2 border=min(projected,1.-projected);
         float reflectionWeight=riverReflection*smoothstep(0.,.07,min(border.x,border.y))*step(0.,reflected.w);
-        float blur=.0032+.0027*(1.-viewNormal);
+        float blur=.002+.0027*(1.-viewNormal)+.002*roughWater;
         vec3 reflection=sampleReflection(clamp(reflectionUV,vec2(.008),vec2(.992)),blur);
         reflection=mix(waterHaze*vec3(.775,.843,.831),reflection,reflectionWeight);
         color=mix(color,reflection*.91,fresnel*(.88-shallow*.28));
@@ -1225,7 +1388,14 @@ async function runWalkthrough(){
         float sunDot=max(dot(reflect(-sun,n),view),0.);
         color+=(pow(sunDot,132.)*.49+pow(sunDot,31.)*.092)*waterGlint*(1.-.7*shade);
         float bankBreakup=noise(p*vec2(.25,.14)-vec2(-.065,.21)*time);
-        float bankFoam=(1.-smoothstep(.53,.65,channel.g))*smoothstep(.68,.88,bankBreakup);
+        vec2 streaks=flowPoint-vec2(0.,time*flowScale*1.18);
+        float shear=noise(streaks*vec2(.57,.084)+current*2.7);
+        float bubbles=smoothstep(.54,.88,noise(streaks*3.6+shear));
+        float foamFade=1.-smoothstep(.08,.44,footprint);
+        float bankFoam=(1.-smoothstep(.53,.73,channel.g))*smoothstep(.55,.85,bankBreakup);
+        bankFoam+=smoothstep(.74,.93,shear)*smoothstep(.55,.81,sediment)*.65;
+        bankFoam*=mix(.48,1.8*bubbles,foamFade);
+        color+=vec3(.24,.31,.30)*waterLight*trailGlint*bubbles*foamFade;
         color=mix(color,vec3(.57,.60,.52)*waterLight,bankFoam*.21);
         color+=vec3(.077,.105,.093)*waterLight*trailGlint*(1.-.28*shade);
 
@@ -1281,6 +1451,7 @@ async function runWalkthrough(){
     reflectionMatrix.multiplyMatrices(reflectionCamera.projectionMatrix,reflectionCamera.matrixWorldInverse);
     // Keep the sky centred on the mirrored viewer and clip submerged geometry.
     sky.position.copy(reflectedOrigin);
+    sky.updateMatrixWorld();
     river.visible=false;
     renderer.clippingPlanes=[reflectionClip];
     renderer.shadowMap.autoUpdate=false;
@@ -1410,8 +1581,8 @@ async function runWalkthrough(){
     river.material.uniforms.wakeStrength.value=wakeScale*T.MathUtils.smoothstep(forwardSpeed,.10,3.4);
     const under=Math.abs(boatPosition.y)<7&&boatPosition.x>xStart&&boatPosition.x<xEnd;
     const status=under?'Under Karnali Bridge':boatPosition.y<0?'Upstream of the bridge':'Downstream of the bridge';
-    $('#boat-route').textContent=clear?status:'Shallow water · turn or reverse';
-    $('#boat-speed').textContent=Math.round(Math.abs(boatSpeed)*3.6)+' km/h';
+    showValue($('#boat-route'),clear?status:'Shallow water · turn or reverse');
+    showValue($('#boat-speed'),Math.round(Math.abs(boatSpeed)*3.6)+' km/h');
   }
 
   const stops=[
@@ -1760,6 +1931,9 @@ async function runWalkthrough(){
   let shadowWidth=0;
   const shadowCenter=new T.Vector3();
   const shadowRight=new T.Vector3(),shadowUp=new T.Vector3();
+  function showValue(element,value){
+    if(element.textContent!==value) element.textContent=value;
+  }
   function render(now){
     const frameTime=now-last;
     if(mobileQuality&&!document.hidden) mobileQuality.sample(now,frameTime);
@@ -1779,7 +1953,7 @@ async function runWalkthrough(){
       const throttle=directionDial.active?-directionDial.y:held('KeyW','ArrowUp')-held('KeyS','ArrowDown');
       const steering=directionDial.active?directionDial.x:held('KeyD','ArrowRight')-held('KeyA','ArrowLeft');
       drivingSpeed=drive.update(dt,throttle,steering,held('Space'),camera,yaw,pitch);
-      driveSpeed.textContent=Math.round(drivingSpeed)+' km/h';
+      showValue(driveSpeed,Math.round(drivingSpeed)+' km/h');
     }else if(mode!=='intro'){
       const forward=directionDial.active?-directionDial.y:held('KeyW','ArrowUp')-held('KeyS','ArrowDown');
       const lateral=directionDial.active?directionDial.x:held('KeyD')-held('KeyA');
@@ -1800,11 +1974,11 @@ async function runWalkthrough(){
         flightPosition.y=clamp(flightPosition.y+vertical*step,floor,1500);
         camera.position.copy(flightPosition);
         const altitude=Math.round(flightPosition.y-deck);
-        $('#altitude').textContent=Math.abs(altitude)+(altitude<0?' m below deck':' m above deck');
+        showValue($('#altitude'),Math.abs(altitude)+(altitude<0?' m below deck':' m above deck'));
       }else{
         const speed=directionDial.active||boost?10:3.8;
         const step=dt*speed/Math.max(1,Math.hypot(dx,dz));
-        moveWalker(viewer.x+dx*step,viewer.z+dz*step);
+        if(dx||dz) moveWalker(viewer.x+dx*step,viewer.z+dz*step);
         camera.position.copy(viewer);
 
         if((forward||lateral)&&!motion.matches){
@@ -1814,7 +1988,7 @@ async function runWalkthrough(){
         const meters=clamp(Math.round(viewer.x-xStart),0,500);
         const approach=!onDeck(viewer.x,viewer.z,viewer.y);
         const road=approach?highways.nearest(viewer.x,viewer.z):null;
-        $('#distance').textContent=approach?(road&&road.distance<=road.width?road.area:'Off road'):(meters+' / 500 m');
+        showValue($('#distance'),approach?(road&&road.distance<=road.width?road.area:'Off road'):(meters+' / 500 m'));
         $('#position').style.left=(meters/5)+'%';
       }
       camera.rotation.set(pitch,yaw,0);
@@ -1836,14 +2010,17 @@ async function runWalkthrough(){
       camera.near=near;
       camera.updateProjectionMatrix();
     }
-    const width=mode==='drive'?78:mode==='walk'?44:310;
+    const width=mode==='drive'?78:mode==='walk'?52:mode==='boat'?115:
+      mode==='fly'&&camera.position.y<230?195:310;
     if(width!==shadowWidth){
       Object.assign(sun.shadow.camera,{left:-width,right:width,top:width,bottom:-width});
       sun.shadow.camera.updateProjectionMatrix();
       shadowWidth=width;
     }
-    if(mode==='walk'||mode==='drive'){
-      shadowCenter.copy(mode==='drive'?drive.position:viewer);
+    if(mode!=='intro'){
+      shadowCenter.copy(camera.position);
+      if(mode==='fly') shadowCenter.y=Math.max(meshHeight(camera.position.x,camera.position.z),waterLevel(camera.position.z));
+      if(mode==='boat') shadowCenter.y=waterLevel(camera.position.z);
       shadowRight.crossVectors(up,sunDirection).normalize();
       shadowUp.crossVectors(sunDirection,shadowRight).normalize();
       const texel=2*width/sun.shadow.mapSize.x;
@@ -1860,10 +2037,16 @@ async function runWalkthrough(){
     river.material.uniforms.boatWakeCount.value=activity.update(elapsed,camera,vehicleSounds);
     audio.update(mode,boatSpeed,craft===boats.motorboat,vehicleSounds,camera,drivingSpeed/3.6);
     updateVegetation(camera.position);
+    updateStones(camera.position);
+    // Both cameras see the same pose. Only the sky moves between passes.
+    scene.updateMatrixWorld();
+    activity.refreshParts();
     renderReflection();
     sky.position.copy(camera.position);
+    sky.updateMatrixWorld();
     renderer.render(scene,camera);
   }
+  scene.matrixWorldAutoUpdate=false;
   render(last);
   renderer.setAnimationLoop(render);
   $('#start').disabled=false;

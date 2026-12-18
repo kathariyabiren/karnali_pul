@@ -50,7 +50,7 @@ export const openCanalOutlines=openReaches.map(reach=>reach.outline);
 export function buildMainCanal({group,level,groundHeight,concrete,wetConcrete,clock,terrainMap,terrainUV}){
   const bank=new T.MeshStandardMaterial({map:terrainMap,color:0xe9dfd0,roughness:1,side:T.DoubleSide});
   const recess=new T.MeshStandardMaterial({color:0x283632,roughness:1,side:T.DoubleSide});
-  const water=new T.MeshStandardMaterial({color:0x4a8276,roughness:.46,side:T.DoubleSide});
+  const water=new T.MeshStandardMaterial({color:0x407e79,roughness:.32,side:T.DoubleSide});
   water.onBeforeCompile=shader=>{
     shader.uniforms.canalTime=clock;
     shader.vertexShader='varying vec2 vCanalUV;\n'+shader.vertexShader.replace('#include <begin_vertex>',
@@ -66,6 +66,11 @@ export function buildMainCanal({group,level,groundHeight,concrete,wetConcrete,cl
         float glints=sin(downstream*1.7+vCanalUV.y*.76+drift)*threads;
         float fade=1.-smoothstep(.75,2.3,max(fwidth(downstream),fwidth(vCanalUV.y)));
         diffuseColor.rgb*=.96+.095*threads*fade+.078*glints*fade;
+        float reflection=pow(1.-abs(normalize(vViewPosition).y),4.);
+        diffuseColor.rgb+=vec3(.033,.054,.072)*reflection;
+      `).replace('#include <normal_fragment_maps>',`
+        #include <normal_fragment_maps>
+        normal=normalize(normal+vec3(threads,0.,glints)*.075*fade);
       `);
   };
   const flowY=row=>level-row.chainage*grade;

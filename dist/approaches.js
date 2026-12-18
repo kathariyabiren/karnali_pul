@@ -1,5 +1,6 @@
 import * as T from 'three';
-import {noiseSource} from './landscape.js?v=aerial-and-steel';
+import {addGroundTiles} from './ground-tiles.js';
+import {noiseSource} from './landscape.js?v=valley-detail';
 
 const cell=48;
 const clamp=T.MathUtils.clamp;
@@ -28,7 +29,8 @@ export function addPavementDetail(surface,gravel=false,marketShoulder=false){
       float coarse=valueNoise(asphalt*.37);
       float irregular=valueNoise(rotateNoise(asphalt)*1.48+coarse*3.);
       float detail=1.-smoothstep(.18,.85,max(length(dFdx(asphalt)),length(dFdy(asphalt))));
-      float asphaltGrain=.91+coarse*.19+(irregular-.5)*.16*detail;
+      float wear=valueNoise(rotateNoise(asphalt)*.083+coarse*.07);
+      float asphaltGrain=.91+coarse*.19+(irregular-.5)*.16*detail+(wear-.5)*.15;
       ${gravel?`
       float footprint=max(length(dFdx(asphalt)),length(dFdy(asphalt)));
       float stones=valueNoise(rotateNoise(asphalt)*17.);
@@ -866,8 +868,7 @@ export async function buildApproaches({data,network,scene,start,end,grade,deckSu
     const ground=new T.Mesh(geometry,surface);
     indexWalkSurface(geometry);
     ground.name='Road shoulders and embankments';
-    ground.receiveShadow=true;
-    scene.add(ground);
+    addGroundTiles(scene,ground,360);
   }
 
   // Clip each paving strip to the actual elevation triangles. Subdividing
@@ -997,6 +998,19 @@ export async function buildApproaches({data,network,scene,start,end,grade,deckSu
     }
   }
 
+  // The regular highway planting already covers the open country beyond
+  // town. Leave long gaps and switch sides through the market approach.
+  function* westVergeSites(random){
+    const limit=Math.min(620,west.at(-1).distance-18);
+    for(let station=27;station<limit;station+=23+random()*34){
+      const side=random()<.5?-1:1;
+      if(side>0&&Math.abs(station-105)<11) continue;
+      const offset=west[0].width+6+random()*4;
+      const {x,z}=pathPose(west,station,side*offset);
+      if(junctionHeight(x,z)===null) yield [x,z,5.6+random()*3.7];
+    }
+  }
+
   const bridgeLength=end-start;
   const trafficRoute={
     start:-Math.min(390,west.at(-1).distance-.01),
@@ -1101,6 +1115,6 @@ export async function buildApproaches({data,network,scene,start,end,grade,deckSu
       }
     }
   }
-  return {nearest,fillHeight,fitBuildingFootprint,terrainDistance,roadPose,highwayVergeSites,trafficRoute,addRoadsideGround,addTerrainConnectors,junctionGrade,junctionHeight,clearRoadTerrain,clearJunctionTerrain,townStop:spot(west,89),eastStop:spot(east,228),
+  return {nearest,fillHeight,fitBuildingFootprint,terrainDistance,roadPose,highwayVergeSites,westVergeSites,trafficRoute,addRoadsideGround,addTerrainConnectors,junctionGrade,junctionHeight,clearRoadTerrain,clearJunctionTerrain,townStop:spot(west,89),eastStop:spot(east,228),
     westHighwayStop:spot(west,west.at(-1).distance-140),eastHighwayStop:spot(east,east.at(-1).distance-140)};
 }

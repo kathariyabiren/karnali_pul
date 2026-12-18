@@ -1,5 +1,6 @@
+import {finish} from './surface-detail.js';
 import * as T from 'three';
-import {buildMainCanal,openCanalOutlines} from './main-canal.js?v=seam-overlap';
+import {buildMainCanal,openCanalOutlines} from './main-canal.js?v=valley-detail';
 
 // OpenStreetMap ways 506335408–506335411 in bridge-local metres.
 const mouth=[-315.75,80.04], riverEnd=[-303.29,165.12];
@@ -96,11 +97,11 @@ export function createIrrigationIntake({scene,terrain,groundHeight,riverLevel,cl
   group.name='Rani Jamara Kulariya | Chisapani intake';
   scene.add(group);
   const material=(color,options={})=>new T.MeshStandardMaterial({color,roughness:.9,...options});
-  const concrete=material(0xb1aa99,{side:T.DoubleSide});
-  const wetConcrete=material(0x7d7e6d,{side:T.DoubleSide});
-  const deck=material(0xc5bbab);
-  const gate=material(0x394b47,{metalness:.44});
-  const metal=material(0x51615a,{metalness:.35});
+  const concrete=finish(material(0xb1aa99,{side:T.DoubleSide}),'concrete');
+  const wetConcrete=finish(material(0x7d7e6d,{side:T.DoubleSide}),'concrete');
+  const deck=finish(material(0xc5bbab),'concrete');
+  const gate=finish(material(0x394b47,{metalness:.44}),'paint');
+  const metal=finish(material(0x51615a,{metalness:.35}),'metal');
   function mesh(geometry,surface,shadow=true){
     const object=new T.Mesh(geometry,surface);
     object.castShadow=shadow;
@@ -307,6 +308,31 @@ export function createIrrigationIntake({scene,terrain,groundHeight,riverLevel,cl
     const [x,z]=lerp(a,b,.5);
     const cap=Math.max(deckY+.36,groundHeight(x,z)+.18);
     beam(a,b,(cap+level-2)/2,2.5,cap-level+2,concrete);
+  }
+  // Bake the fixed headworks in group space before adding the long canal.
+  // Keep separate batches for each finish and shadow setting.
+  const batches=new Map();
+  for(const object of [...group.children]){
+    if(!object.isMesh||object.material.transparent||!object.geometry.index) continue;
+    const key=object.material.id+':'+object.castShadow;
+    if(!batches.has(key)) batches.set(key,{surface:object.material,shadow:object.castShadow,
+      positions:[],normals:[],indices:[]});
+    const {positions,normals,indices}=batches.get(key);
+    object.updateMatrix();
+    const geometry=object.geometry.applyMatrix4(object.matrix);
+    const base=positions.length/3;
+    positions.push(...geometry.attributes.position.array);
+    normals.push(...geometry.attributes.normal.array);
+    for(const i of geometry.index.array) indices.push(i+base);
+    group.remove(object);
+    geometry.dispose();
+  }
+  for(const {surface,shadow,positions,normals,indices} of batches.values()){
+    const geometry=new T.BufferGeometry();
+    geometry.setAttribute('position',new T.Float32BufferAttribute(positions,3));
+    geometry.setAttribute('normal',new T.Float32BufferAttribute(normals,3));
+    geometry.setIndex(indices);
+    mesh(geometry,surface,shadow);
   }
   // Figure 5 in the 2016 hydraulic study puts the conveyance level about
   // 1.35 m below the river boundary. The change is inside the covered reach.

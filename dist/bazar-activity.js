@@ -1,4 +1,5 @@
 import * as T from 'three';
+import {finish,headlamp,tailLamp} from './surface-detail.js';
 import {roundedPanel as roundedBox,vehicleShell} from './model-geometry.js?v=traffic-glazing';
 
 const cube=new T.BoxGeometry();
@@ -9,7 +10,7 @@ const bicycleTire=new T.TorusGeometry(.325,.019,6,20);
 bicycleTire.rotateY(Math.PI/2);
 const bicycleRim=new T.TorusGeometry(.308,.008,5,20);
 bicycleRim.rotateY(Math.PI/2);
-const materials=new Map();
+const materials=new Map([[0xe7e3c8,headlamp],[0xb04031,tailLamp]]);
 const roundForm=new T.SphereGeometry(1,16,12);
 // Shared close-range mesh. Bring the chin forward as the jaw tapers.
 const jawProfile=[[-1,.08],[-.89,.43],[-.65,.70],[-.31,.88],[.04,.98],[.44,.97],[.75,.79],[.94,.43],[1,0]];
@@ -29,11 +30,24 @@ for(let i=0;i<headVertices.count;i++){
   const nose=feature(0,.03,.13,.30)*.14+feature(0,-.08,.18,.105)*.20;
   const relief=nose+.085*feature(.49,-.04,.27,.16)+.07*feature(.38,.32,.26,.09)-socket*.115+lips*.04;
   headVertices.setZ(i,z+.28*Math.max(0,-y)+front*relief);
-  const tone=1-front*(socket*.32+.10*feature(.01,-.19,.16,.05));
+  const mouth=feature(0,-.333,.215,.026);
+  const nostril=feature(.091,-.144,.054,.039);
+  const tone=1-front*(socket*.28+.35*nostril+.64*mouth+.10*feature(.01,-.19,.16,.05));
   faceTones.push(tone,tone-front*lips*.19,tone-front*lips*.15);
 }
 headShape.setAttribute('color',new T.Float32BufferAttribute(faceTones,3));
 headShape.computeVertexNormals();
+// Pigment follows the lips, nose and jaw, so expressions stay attached
+// to the sculpted head even when the walker turns to look around.
+const stubbleHead=headShape.clone();
+const stubble=stubbleHead.attributes.color;
+for(let i=0;i<headVertices.count;i++){
+  const x=Math.abs(headVertices.getX(i)),y=headVertices.getY(i),z=headVertices.getZ(i);
+  const beard=T.MathUtils.smoothstep(-y+.56*x,.53,.73);
+  const moustache=Math.exp(-(((y+.225)/.058)**2+(x/.274)**4));
+  const pigment=1-.56*Math.max(beard,moustache)*T.MathUtils.smoothstep(z,-.55,.4);
+  stubble.setXYZ(i,stubble.getX(i)*pigment,stubble.getY(i)*pigment,stubble.getZ(i)*pigment);
+}
 const faceMaterials=new Map();
 // Trim a cap to the hairline, with more coverage at the temples and nape.
 const hairCap=new T.SphereGeometry(1,20,9,0,Math.PI*2,0,Math.PI/2);
@@ -41,13 +55,29 @@ const capVertices=hairCap.attributes.position;
 for(let i=0;i<capVertices.count;i++){
   const x=capVertices.getX(i),z=capVertices.getZ(i),theta=Math.atan2(x,z);
   const arc=Math.acos(T.MathUtils.clamp(capVertices.getY(i),0,1));
-  const pitch=arc*(1.08-.39*Math.cos(theta)+.045*Math.sin(3*theta));
+  const pitch=arc*(1.10-.44*Math.cos(theta)+.034*Math.sin(3*theta));
   capVertices.setXYZ(i,Math.sin(theta)*Math.sin(pitch),Math.cos(pitch),Math.cos(theta)*Math.sin(pitch));
 }
 hairCap.computeVertexNormals();
+// Flatten the sole and taper the heel while retaining a rounded toe.
+const shoeShape=roundForm.clone();
+const shoeVertices=shoeShape.attributes.position;
+for(let i=0;i<shoeVertices.count;i++){
+  const y=shoeVertices.getY(i),z=shoeVertices.getZ(i);
+  shoeVertices.setXYZ(i,shoeVertices.getX(i)*(.90+.12*z),
+    Math.max(-1,y*1.52-.25-.59*z),z);
+}
+shoeShape.computeVertexNormals();
 const torso=new T.LatheGeometry([
   [.29,-.50],[.43,-.43],[.45,-.19],[.47,.04],[.49,.22],[.46,.35],[.32,.46],[.16,.50],[0,.50]
 ].map(([r,y])=>new T.Vector2(r,y)),12);
+const shirtVertices=torso.attributes.position;
+for(let i=0;i<shirtVertices.count;i++){
+  const x=shirtVertices.getX(i),y=shirtVertices.getY(i),z=shirtVertices.getZ(i);
+  const fold=.017*Math.sin(23*x+9*y)*Math.max(0,.34-y);
+  shirtVertices.setXYZ(i,x*(1+fold),y+fold,z*(1+fold*2));
+}
+torso.computeVertexNormals();
 const sleeve=new T.LatheGeometry([
   [0,-.50],[.26,-.48],[.38,-.34],[.45,-.10],[.50,.21],[.42,.40],[.24,.48],[0,.50]
 ].map(([r,y])=>new T.Vector2(r,y)),10);
@@ -93,10 +123,13 @@ topiMap.needsUpdate=true;
 const topiMaterial=new T.MeshStandardMaterial({map:topiMap,roughness:.94});
 
 function piece(parent,color,x,y,z,w,h,d,geometry=cube){
-  let material=materials.get(color);
+  const cloth=parent.name==='Detailed person'&&[torso,skirt,skirtHem,waistSash].includes(geometry);
+  const key=cloth?'fabric:'+color:color;
+  let material=materials.get(key);
   if(!material){
     material=new T.MeshStandardMaterial({color,roughness:.76});
-    materials.set(color,material);
+    if(cloth) finish(material,'cloth',true);
+    materials.set(key,material);
   }
   const mesh=new T.Mesh(geometry,material);
   mesh.position.set(x,y,z);
@@ -118,6 +151,8 @@ function skirtProfile(rows){
   geometry.computeVertexNormals();
   return geometry;
 }
+const dauraSkirt=skirtProfile([[.186,.67],[.182,.72],[.159,.88],[.147,.99]]);
+const dauraHem=skirtProfile([[.188,.675],[.185,.696]]);
 const skirt=skirtProfile([[.252,.105],[.257,.15],[.247,.31],[.216,.58],[.17,.80],[.144,.96]]);
 const skirtHem=skirtProfile([[.255,.112],[.260,.151],[.258,.179]]);
 const waistSash=skirtProfile([[.160,.887],[.154,.936],[.150,.966]]);
@@ -199,20 +234,20 @@ function makePerson(index,{woman=false,helmet=false,detailed=false,topi=false,ou
   const style=Math.floor(index/2)%3;
   const tunic=woman&&!outfit&&style!==2;
   const hair=[0x241f1c,0x352922,0x292523,0x493b31][index%4];
-  const shoulder=woman?.169:.182;
+  const shoulder=woman?.158:.17;
   const clothing=detailed?roundedBox:cube;
   const face=detailed?roundForm:sphere;
   person.name=detailed?'Detailed person':'Simple person';
   person.userData.outfit=outfit;
   piece(person,shirt,0,tunic?1.105:1.17,0,woman?.342:.369,tunic?.61:.48,.246,detailed?torso:distantTorso);
   if(daura){
-    piece(person,shirt,0,.84,0,.34,.34,.24,clothing);
+    piece(person,shirt,0,0,0,1,1,1,dauraSkirt);
     piece(person,shirt,0,1.398,0,.103,.055,.100,clothing);
     piece(person,border,.095,1.14,.117,.016,.47,.025,roundedBox).rotation.z=.32;
     for(const [x,y] of [[.137,1.21],[.168,1.001]]){
       piece(person,border,x,y,.122,.064,.014,.021,roundedBox);
     }
-    piece(person,border,0,.685,0,.338,.030,.242,clothing);
+    piece(person,border,0,0,0,1,1,1,dauraHem);
   }else if(outfit){
     piece(person,wrap,0,0,0,1,1,1,skirt);
     piece(person,border,0,0,0,1,1,1,skirtHem);
@@ -230,12 +265,14 @@ function makePerson(index,{woman=false,helmet=false,detailed=false,topi=false,ou
     piece(person,scarf,-.105,1.165,.115,.092,.46,.028,clothing).rotation.z=-.12;
     piece(person,scarf,-.099,1.365,0,.093,.062,.241,clothing);
   }
-  const headMesh=piece(person,skin,0,1.52,.02,.103,.133,.103,detailed?headShape:face);
+  const headStart=person.children.length;
+  const sculpt=!woman&&index%3===1?stubbleHead:headShape;
+  const headMesh=piece(person,skin,0,1.52,.02,.103,.133,.103,detailed?sculpt:face);
   if(detailed){
     if(!faceMaterials.has(skin)) faceMaterials.set(skin,new T.MeshStandardMaterial({color:skin,vertexColors:true,roughness:.85}));
     headMesh.material=faceMaterials.get(skin);
   }
-  if(detailed&&!helmet) piece(person,hair,0,1.528,.017,.108,.136,.109,hairCap);
+  if(detailed&&!helmet) piece(person,hair,0,1.525,.017,.115,.139,.119,hairCap);
   else if(helmet){
     piece(person,cycling?0x839598:0x34414a,0,1.574,.01,.117,.109,.125,hairCap);
     if(detailed&&cycling){
@@ -264,36 +301,53 @@ function makePerson(index,{woman=false,helmet=false,detailed=false,topi=false,ou
     }
   }
   if(detailed){
-    piece(person,skin,0,1.40,.006,.046,.086,.047,roundForm);
 
     for(const side of [-1,1]){
-      piece(person,skin,side*.097,1.514,.017,.023,.039,.025,roundForm);
-      piece(person,0xb89f89,side*.038,1.546,.108,.014,.0045,.006,roundForm);
-      piece(person,0x3c302a,side*.038,1.546,.113,.005,.004,.003,roundForm);
+      piece(person,skin,side*.097,1.514,.017,.016,.033,.021,roundForm);
+      if(woman&&!helmet&&index%3!==0) piece(person,0xc39a56,side*.103,1.485,.027,.006,.010,.006,sphere);
+      piece(person,0xb8a694,side*.038,1.546,.106,.015,.004,.005,roundForm);
+      piece(person,0x352820,side*.038,1.546,.111,.005,.004,.003,roundForm);
     }
     if(!helmet){
+      piece(person,0x794538,0,1.475,.117,.022,.003,.004,sphere);
       for(const side of [-1,1]){
         piece(person,hair,side*.039,1.558,.111,.021,.0035,.003,roundForm).rotation.z=-side*.10;
       }
-
-
     }
     if(helmet&&!cycling){
       piece(person,0x232f35,0,1.566,.086,.090,.018,.042,roundForm);
-    }else if(!daura){
-      const collar=piece(person,tunic?0xc1a780:0x454442,0,1.376,.099,.131,.048,.019,roundedBox);
-      collar.rotation.x=-.2;
-      if(!tunic&&!outfit) piece(person,shirt,0,1.21,.117,.016,.25,.008,roundedBox);
     }
+  }
+  const head=new T.Group();
+  head.position.set(0,1.427,.006);
+  for(const mesh of person.children.slice(headStart)){
+    mesh.position.sub(head.position);
+    head.add(mesh);
+  }
+  head.scale.set(.85+.028*style,.924,.964);
+  person.add(head);
+  piece(person,skin,0,1.394,.006,.052,.084,.052,face);
+  if(detailed&&!daura&&!outfit){
+    for(const side of [-1,1]){
+      const collar=piece(person,shirt,side*.043,1.349,.088,.052,.095,.026,roundedBox);
+      collar.rotation.z=-side*.56;
+      collar.rotation.x=-.43;
+    }
+    if(!tunic) piece(person,shirt,0,1.172,.117,.015,.28,.008,roundedBox);
+  }
+  if(!mounted&&!helmet){
+    const build=.92+.035*((index*7)%6);
+    person.scale.set(build,.95+.023*((index*5)%6),build);
   }
   const limbs=[];
   for(const side of [-1,1]){
     const arm=new T.Group();
     arm.position.set(side*shoulder,1.35,0);
+    if(!mounted) arm.rotation.z=side*.066;
     person.add(arm);
     let elbow=null;
     if(detailed||mounted){
-      piece(arm,shirt,0,-.119,0,.109,.266,.115,sleeve);
+      piece(arm,shirt,0,-.112,0,.121,.29,.129,sleeve);
       elbow=new T.Group();
       elbow.position.y=-.24;
       elbow.rotation.x=-.12;
@@ -321,12 +375,12 @@ function makePerson(index,{woman=false,helmet=false,detailed=false,topi=false,ou
       piece(leg,pants,0,-.19,0,.157,.42,.176,trouserShape);
       piece(knee,pants,0,-.17,0,.131,.40,.145,trouserShape);
     }else piece(leg,pants,0,-.37,0,.139,.74,.15,distantTrouser);
-    piece(knee??leg,0x302d2a,0,knee?-.40:-.78,.044,detailed?.067:.142,detailed?.060:.11,detailed?.139:.24,detailed?roundForm:clothing);
+    piece(knee??leg,0x302d2a,0,knee?-.40:-.78,.044,detailed?.067:.142,detailed?.060:.11,detailed?.139:.24,detailed?shoeShape:clothing);
     const bag=carryBag&&side===(index%2?1:-1)?shoppingBag(index,arm,side):null;
     if(bag&&elbow){elbow.add(bag);bag.position.y=-.27;}
     limbs.push({arm,elbow,leg,knee,side,bag});
   }
-  return {model:person,limbs};
+  return {model:person,limbs,head};
 }
 
 const cattleCoats=[
@@ -371,7 +425,7 @@ const cowTorso=cattleCoats.map(([coat,dark,buff],index)=>{
   }
   geometry.setAttribute('color',new T.Float32BufferAttribute(colors,3));return geometry;
 });
-const hideMaterial=new T.MeshStandardMaterial({vertexColors:true,roughness:.93});
+const hideMaterial=finish(new T.MeshStandardMaterial({vertexColors:true,roughness:.93}),'hide',true);
 const taperedLeg=new T.CylinderGeometry(.5,.29,1,9);
 const cowNeck=cattleForm([[-.10,.155,-.16,.17],[.08,.20,-.22,.22],[.28,.142,-.19,.19],
   [.46,.106,-.10,.15],[.51,.085,-.055,.10]]);
@@ -389,6 +443,7 @@ horn.computeVertexNormals();
 function makeCow(index){
   const model=new T.Group();
   model.name='Grazing cow';
+  addContact(model,1.09,2.25);
   const colorIndex=index%cattleCoats.length;
   const [coat,dark,buff]=cattleCoats[colorIndex];
   const torso=new T.Mesh(cowTorso[colorIndex],hideMaterial);
@@ -513,6 +568,7 @@ function makeRowingStroke(rider,seat){
 
 function makeBoatRider(index,raft,seat){
   const rider=makePerson(index,{woman:index%2===0});
+  rider.model.scale.setScalar(1);
   rider.model.position.set(seat.x,seat.y-.84,seat.z);
   rider.model.rotation.y=Math.PI;
   const vest=index%2===0?0xe2a23d:0xd36337;
@@ -643,10 +699,10 @@ const shells={
   truckCab:vehicleShell([[.83,1.02,1.10,2.12],[1.02,1.05,1.04,2.66],
     [2.36,1.05,1.01,2.66],[2.68,.98,1.02,2.48]]),
 };
-const windowMaterial=new T.MeshStandardMaterial({color:0x344852,roughness:.28,metalness:.22,side:T.DoubleSide});
+const windowMaterial=new T.MeshStandardMaterial({color:0x273940,roughness:.18,metalness:.35,side:T.DoubleSide});
 const shellPaint=new Map();
 function addCarShell(vehicle,geometry,color,glazed=false){
-  if(!shellPaint.has(color)) shellPaint.set(color,new T.MeshStandardMaterial({color,roughness:.42,metalness:.22}));
+  if(!shellPaint.has(color)) shellPaint.set(color,finish(new T.MeshStandardMaterial({color,roughness:.32,metalness:.23}),'paint',true));
   const material=shellPaint.get(color);
   const shell=new T.Mesh(geometry,glazed?[material,windowMaterial]:material);
   shell.castShadow=shell.receiveShadow=true;
@@ -758,8 +814,8 @@ function makeVehicle(type,color,detailed=false){
       const z=cabZ+cabLength*((i+.5)/panes-.5);
       piece(vehicle,glass,side*(detailed?(bus?1.135:1.055):width*.46+.013),screenY,z,.027,screenHeight,cabLength/panes-.11,body);
     }
-    piece(vehicle,0xe5dfb8,side*width*.34,deck+.32,length/2+.014,.24,.16,.04);
-    piece(vehicle,0xa0392f,side*width*.36,deck+.28,-length/2-.014,.22,.14,.04);
+    piece(vehicle,0xe7e3c8,side*width*.34,deck+.32,length/2+.014,.24,.16,.04);
+    piece(vehicle,0xb04031,side*width*.36,deck+.28,-length/2-.014,.22,.14,.04);
     if(bus) piece(vehicle,0xe1ca8b,side*(width/2+.012),deck+.47,0,.023,.11,length-.11);
   }
   if(detailed){
@@ -799,11 +855,99 @@ function makeVehicle(type,color,detailed=false){
   return vehicle;
 }
 
+// Small, feathered occlusion under nearby feet, wheels and chassis.
+const contactPlane=new T.PlaneGeometry(1,1).rotateX(-Math.PI/2);
+const contactCanvas=document.createElement('canvas');
+contactCanvas.width=contactCanvas.height=64;
+const contactContext=contactCanvas.getContext('2d');
+const falloff=contactContext.createRadialGradient(32,32,0,32,32,32);
+falloff.addColorStop(0,'rgba(22,17,14,.47)');
+falloff.addColorStop(.58,'rgba(22,17,14,.25)');
+falloff.addColorStop(1,'rgba(22,17,14,0)');
+contactContext.fillStyle=falloff;
+contactContext.fillRect(0,0,64,64);
+const contactShade=new T.MeshBasicMaterial({map:new T.CanvasTexture(contactCanvas),
+  transparent:true,depthWrite:false,polygonOffset:true,polygonOffsetFactor:-1,polygonOffsetUnits:-1});
+function addContact(model,width,length){
+  const shadow=new T.Mesh(contactPlane,contactShade);
+  shadow.scale.set(width,1,length);
+  shadow.position.y=.031;
+  model.add(shadow);
+}
+// Keep the animation hierarchy, but submit repeated opaque parts together.
+// Only these shared shapes with the plain piece() finish are interchangeable.
+function batchActivity(scene,group){
+  const shapes=new Set([cube,sphere,tire,roundForm,roundedBox,distantTorso,distantSleeve,
+    distantTrouser,frameTube,suruwalLeg,bicycleRim,bicycleTire,roadTire,taperedLeg]);
+  const paint=new T.MeshStandardMaterial({roughness:.76});
+  const batches=new Map(),parts=new WeakMap();
+  function collect(model){
+    const list=[];
+    model.traverse(part=>{
+      const m=part.material;
+      if(!shapes.has(part.geometry)||!part.castShadow||!part.receiveShadow||
+        part.children.length||!m.isMeshStandardMaterial||m.roughness!==.76||
+        m.map||m.onBeforeCompile!==paint.onBeforeCompile||!part.visible) return;
+      let batch=batches.get(part.geometry);
+      if(!batch){
+        batch={items:[]};
+        batches.set(part.geometry,batch);
+      }
+      part.visible=false;
+      list.push({part,batch});
+    });
+    parts.set(model,list);
+    return list;
+  }
+  // Run once after world matrices are up to date, before either camera renders.
+  return ()=>{
+    for(const model of group.children){
+      for(const {part,batch} of parts.get(model)??collect(model)) batch.items.push(part);
+    }
+    for(const [shape,batch] of batches){
+      const {items}=batch;
+      let mesh=batch.mesh;
+      if(!mesh||mesh.instanceMatrix.count<items.length){
+        if(mesh){scene.remove(mesh);mesh.dispose();}
+        const capacity=T.MathUtils.ceilPowerOfTwo(Math.max(16,items.length));
+        mesh=batch.mesh=new T.InstancedMesh(shape,paint,capacity);
+        mesh.instanceMatrix.setUsage(T.DynamicDrawUsage);
+        mesh.setColorAt(0,paint.color);
+        mesh.instanceColor.setUsage(T.DynamicDrawUsage);
+        mesh.castShadow=mesh.receiveShadow=true;
+        mesh.name='Moving actor parts';
+        scene.add(mesh);
+      }
+      mesh.count=items.length;
+      mesh.visible=mesh.count>0;
+      if(!mesh.visible) continue;
+      for(let i=0;i<items.length;i++){
+        mesh.setMatrixAt(i,items[i].matrixWorld);
+        mesh.setColorAt(i,items[i].material.color);
+      }
+      mesh.instanceMatrix.needsUpdate=mesh.instanceColor.needsUpdate=true;
+      mesh.computeBoundingSphere();
+      items.length=0;
+    }
+  };
+}
+
 function selectModel(actor,detailed,group,build){
   if(!actor.variant||actor.detailed!==detailed){
     if(actor.variant) group.remove(actor.variant.model);
     const slot=detailed?'close':'simple';
-    actor[slot]??=build(detailed);
+    if(!actor[slot]){
+      actor[slot]=build(detailed);
+      if(detailed){
+        const model=actor[slot].model;
+        const wheelbase=model.userData.wheels;
+        if(wheelbase?.length===4){
+          const span=wheelbase[1].position.z-wheelbase[0].position.z;
+          addContact(model,Math.abs(wheelbase[0].position.x)*2.7,span*1.97);
+        }else if(wheelbase||actor[slot].pedal) addContact(model,.85,2.16);
+        else addContact(model,.81,.95);
+      }
+    }
     actor.variant=actor[slot];
     actor.detailed=detailed;
   }
@@ -905,6 +1049,7 @@ export function createBazarActivity({scene,roadPose,trafficRoute,bridgeLength,bo
   const group=new T.Group();
   group.name='Chisapani Bazar activity';
   scene.add(group);
+  const refreshParts=batchActivity(scene,group);
   // Motorcycles use the wider streets. Bicycles can also use the narrower tracks.
   const streetRoutes=[
     {street:0,start:18,end:460,motorcycle:true,offset:.09},
@@ -1134,6 +1279,7 @@ export function createBazarActivity({scene,roadPose,trafficRoute,bridgeLength,bo
       populate(density);
     },
     setDensity:populate,
+    refreshParts,
     update(seconds,camera,vehicleSounds){
       if(!group.visible) return 0;
       seconds-=sessionStart;
@@ -1251,12 +1397,18 @@ export function createBazarActivity({scene,roadPose,trafficRoute,bridgeLength,bo
         const person=showPerson(walker,visible,camera);
         if(!person) continue;
         applyPose(person.model,walker.pose,walker.direction);
-        const swing=Math.sin(seconds*7.4+walker.index*1.3);
+        const phase=seconds*(6.1+walker.pace*.87)+walker.index*1.3;
+        const swing=Math.sin(phase);
+        person.model.rotation.z=.021*swing;
+        person.model.rotation.y+=.047*swing;
+        person.head.rotation.y=.19*Math.sin(seconds*.83+walker.index)-.047*swing;
+        person.head.rotation.x=.043+.021*Math.cos(phase*2);
         for(const limb of person.limbs){
           limb.leg.rotation.x=limb.side*swing*(walker.outfit?.19:.35);
-          if(limb.knee) limb.knee.rotation.x=.56*Math.max(0,limb.side*Math.cos(seconds*7.4+walker.index*1.3));
+          if(limb.knee) limb.knee.rotation.x=.56*Math.max(0,limb.side*Math.cos(phase));
           limb.arm.rotation.x=-limb.side*swing*(limb.bag?.12:.28);
-          if(limb.bag) limb.bag.rotation.x=-limb.arm.rotation.x*.82;
+          if(limb.elbow) limb.elbow.rotation.x=-.17+.09*limb.side*swing;
+          if(limb.bag) limb.bag.rotation.x=-limb.arm.rotation.x*.82-(limb.elbow?.rotation.x??0);
         }
       }
       for(const vendor of vendors){
@@ -1264,6 +1416,8 @@ export function createBazarActivity({scene,roadPose,trafficRoute,bridgeLength,bo
         if(!person) continue;
         applyPose(person.model,vendor.pose,1);
         const gesture=Math.sin(seconds*1.9+(vendor.index-2)*1.7)*.11;
+        person.head.rotation.y=gesture*2.1;
+        person.head.rotation.x=.13-gesture;
         person.limbs[0].arm.rotation.x=-.42+gesture;
         person.limbs[1].arm.rotation.x=-.18-gesture;
       }

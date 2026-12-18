@@ -1,3 +1,4 @@
+import {finish} from './surface-detail.js';
 import * as T from 'three';
 
 const shapeStations=[
@@ -51,13 +52,13 @@ export function createBoat(){
   function material(color,options={}){
     return new T.MeshStandardMaterial({color,roughness:.88,...options});
   }
-  const hull=material(0x2d665b,{roughness:.76,side:T.DoubleSide});
-  const stripe=material(0x23453f,{side:T.DoubleSide});
+  const hull=finish(material(0x2d665b,{roughness:.76,side:T.DoubleSide}),'paint',true);
+  const stripe=finish(material(0x23453f,{side:T.DoubleSide}),'paint',true);
   const inside=material(0xc79c66,{map:timber,side:T.DoubleSide});
   const floorWood=material(0x98856b,{map:timber});
   const trim=material(0x7c5839,{map:timber});
   const metal=material(0x4e5352,{metalness:.38,roughness:.48});
-  const motor=material(0x31383b,{metalness:.26,roughness:.55});
+  const motor=finish(material(0x31383b,{metalness:.26,roughness:.55}),'metal',true);
   const rope=material(0xbda785);
   function addMesh(geometry,surface){
     const mesh=new T.Mesh(geometry,surface);

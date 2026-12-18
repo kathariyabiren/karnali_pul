@@ -1,3 +1,4 @@
+import {finish} from './surface-detail.js';
 import * as T from 'three';
 import {roundedPanel,vehicleShell} from './model-geometry.js';
 
@@ -7,9 +8,9 @@ export function createDrive({scene,roadAt,buildingAt}){
   cabin.rotation.order='YXZ';
   cabin.visible=false;
   scene.add(cabin);
-  const trim=new T.MeshStandardMaterial({color:0x333d3a,roughness:.80});
-  const leather=new T.MeshStandardMaterial({color:0x282b26,roughness:.92});
-  const paint=new T.MeshStandardMaterial({color:0x526f69,metalness:.32,roughness:.45});
+  const trim=finish(new T.MeshStandardMaterial({color:0x333d3a,roughness:.80}),'vinyl',true);
+  const leather=finish(new T.MeshStandardMaterial({color:0x282b26,roughness:.92}),'vinyl',true);
+  const paint=finish(new T.MeshStandardMaterial({color:0x526f69,metalness:.32,roughness:.45}),'paint',true);
   const rubber=new T.MeshStandardMaterial({color:0x171a19,roughness:.91});
   const alloy=new T.MeshStandardMaterial({color:0x878d83,metalness:.45,roughness:.42});
   const mirror=new T.MeshStandardMaterial({color:0x647b86,metalness:.37,roughness:.22});

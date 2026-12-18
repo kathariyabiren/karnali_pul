@@ -69,8 +69,7 @@ export function matchBazarBuildings(footprints){
   return assigned;
 }
 
-export async function addStorefrontSigns(scene,storefronts){
-  if(!storefronts.length) return;
+export function assignStorefrontNames(storefronts){
   // Give mapped businesses first choice, then spread the remaining boards across the bazar.
   const assigned=new Map(storefronts.filter(shop=>shop.name).map(shop=>[shop,shop.name]));
   const civicCount=storefronts.filter(shop=>shop.civic).length;
@@ -87,6 +86,11 @@ export async function addStorefrontSigns(scene,storefronts){
     const prefix=prefixes[serial%prefixes.length],trade=trades[Math.floor(serial/prefixes.length)];
     assigned.set(shop,[prefix[0]+' '+trade[0],prefix[1]+' '+trade[1]]);
   }
+  return assigned;
+}
+
+export async function addStorefrontSigns(scene,assigned){
+  if(!assigned.size) return;
   const boards=[...assigned];
   const glyphs=boards.map(([,name])=>name[1]).join(' ');
   await document.fonts.load(nepaliFont,glyphs).catch(()=>{});
