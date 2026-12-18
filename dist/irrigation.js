@@ -1,6 +1,6 @@
 import {finish} from './surface-detail.js';
 import * as T from 'three';
-import {buildMainCanal,openCanalOutlines} from './main-canal.js?v=valley-detail';
+import {buildMainCanal,openCanalOutlines} from './main-canal.js?v=lined-reaches';
 
 // OpenStreetMap ways 506335408–506335411 in bridge-local metres.
 const mouth=[-315.75,80.04], riverEnd=[-303.29,165.12];
@@ -92,6 +92,11 @@ function cutTerrain(surface){
 }
 
 export function createIrrigationIntake({scene,terrain,groundHeight,riverLevel,clock,terrainUV,stairAccessHeight}){
+  // Share the valley ground shading without applying the canal cut twice.
+  const bank=terrain.clone();
+  bank.side=T.DoubleSide;
+  bank.onBeforeCompile=terrain.onBeforeCompile;
+  bank.customProgramCacheKey=()=>'canal-bank';
   cutTerrain(terrain);
   const group=new T.Group();
   group.name='Rani Jamara Kulariya | Chisapani intake';
@@ -137,6 +142,13 @@ export function createIrrigationIntake({scene,terrain,groundHeight,riverLevel,cl
     object.rotation.y=-Math.atan2(dz,dx);
   }
   const lerp=(a,b,t)=>[T.MathUtils.lerp(a[0],b[0],t),T.MathUtils.lerp(a[1],b[1],t)];
+  function strut(a,b,thickness,finish){
+    const start=new T.Vector3(...a),end=new T.Vector3(...b);
+    const axis=end.clone().sub(start);
+    const member=mesh(new T.BoxGeometry(thickness,axis.length(),thickness),finish);
+    member.position.lerpVectors(start,end,.5);
+    member.quaternion.setFromUnitVectors(new T.Vector3(0,1,0),axis.normalize());
+  }
   function lining(points){
     for(let i=1;i<points.length;i++){
       const a=points[i-1],b=points[i];
@@ -146,10 +158,18 @@ export function createIrrigationIntake({scene,terrain,groundHeight,riverLevel,cl
         const top=[start,end].map(p=>Math.max(level+2,groundHeight(...p)+.16));
         const outlet=start[1]>218&&end[1]>218&&Math.min(start[0],end[0])>-384
           &&Math.max(start[0],end[0])<-373;
-        const footing=outlet?level+.65:level-2.3;
+        const footing=outlet?level+.85:level+.42;
         panel(start,end,[footing,footing],top,concrete);
-        if(!outlet) panel(start,end,[level-.33,level-.33],[level+.42,level+.42],wetConcrete);
-        beam(start,end,Math.min(...top)-.13,.52,.3,deck);
+        if(!outlet) panel(start,end,[level-2.3,level-2.3],[footing,footing],wetConcrete);
+        else {
+          // Recessed mouth of the covered link under the first embankment.
+          const back=p=>[p[0]-.18,p[1]+.78];
+          panel(back(start),back(end),[level-2,level-2],[footing,footing],wetConcrete);
+          if(j===0) beam(start,back(start),level+.05,.42,2.65,concrete);
+          beam(end,back(end),level+.05,.42,2.65,concrete);
+          beam(start,end,footing+.17,1.6,.34,deck);
+        }
+        strut([start[0],top[0]-.07,start[1]],[end[0],top[1]-.07,end[1]],.34,deck);
       }
     }
   }
@@ -178,9 +198,14 @@ export function createIrrigationIntake({scene,terrain,groundHeight,riverLevel,cl
   for(let i=0;i<=intakeBays;i++){
     const t=i/intakeBays;
     const [x,z]=riverPoint(t);
-    const pier=mesh(new T.BoxGeometry(2.8,9.3,1.05),concrete);
+    const pier=mesh(new T.BoxGeometry(2.8,riverDeckY-level-.42,1.05),concrete);
     pier.rotation.y=.17;
-    pier.position.set(x-.45,riverDeckY-4.65,z);
+    pier.position.set(x-.45,(riverDeckY+level+.42)/2,z);
+    const toe=mesh(new T.BoxGeometry(2.8,1.92,1.05),wetConcrete);
+    toe.rotation.y=pier.rotation.y;
+    toe.position.set(x-.45,level-.54,z);
+    // Continue the load path below the deck to the basin side.
+    beam([x-1.55,z],lerp(mouth,riverEnd,t),level+3.1,.9,9.1,concrete);
     const railPost=mesh(new T.BoxGeometry(.09,1.06,.09),metal);
     railPost.position.set(x,riverDeckY+.51,z);
   }
@@ -189,25 +214,66 @@ export function createIrrigationIntake({scene,terrain,groundHeight,riverLevel,cl
     const a=[edgeA[0]-.9,edgeA[1]],b=[edgeB[0]-.9,edgeB[1]];
     // Recess the steel leaves behind the concrete piers.
     beam(a,b,level+3.15,.52,5.3,gate);
+    for(const u of [0,.25,.5,.75,1]){
+      const [px,pz]=lerp(a,b,u);
+      strut([px+.274,level+.5,pz],[px+.274,level+5.8,pz],.125,metal);
+    }
+    for(const p of [a,b]){
+      strut([p[0],level-.3,p[1]],[p[0],riverDeckY-.55,p[1]],.22,metal);
+    }
+    const mid=lerp(a,b,.5);
+    strut([mid[0],level+5.8,mid[1]],[mid[0],riverDeckY+.15,mid[1]],.114,metal);
+    beam([mid[0]-8.6,mid[1]],[mid[0]-1.16,mid[1]],riverDeckY+.023,1.4,.046,gate);
+    for(const dz of [-.43,0,.43]){
+      beam([mid[0]-8.45,mid[1]+dz],[mid[0]-1.3,mid[1]+dz],riverDeckY+.065,.056,.045,metal);
+    }
     for(const y of [level+1.38,level+3.12,level+4.86]) beam(a,b,y,.72,.13,metal);
     const [x,z]=lerp(a,b,.5);
     const hoist=mesh(new T.BoxGeometry(.48,.34,.61),metal);
     hoist.position.set(x,riverDeckY+.22,z);
   }
-  // Aerial reference: yellow lifting gantry over the primary gate deck.
-  const yellow=material(0xc5a349,{metalness:.36,roughness:.63});
-  const [gantryX,gantryZ]=riverPoint(.57);
-  const gantryTop=riverDeckY+5.3;
-  for(const z of [gantryZ-1.65,gantryZ+1.65]){
-    for(const x of [gantryX-1.4,gantryX-7.2]){
-      const leg=mesh(new T.BoxGeometry(.28,gantryTop-riverDeckY,.28),yellow);
-      leg.position.set(x,(gantryTop+riverDeckY)/2,z);
-      beam([x-.48,z],[x+.48,z],riverDeckY+.13,.55,.24,metal);
-    }
-    beam([gantryX-7.5,z],[gantryX-1.1,z],gantryTop,.31,.35,yellow);
+  // Deck tracks and lifting trolley follow the river edge rather than world X.
+  const yellow=finish(material(0xe8b141,{metalness:.32,roughness:.45}),'paint');
+  const track=finish(material(0x909799,{metalness:.48,roughness:.43}),'metal');
+  function deckPoint(t,inset){
+    const [x,z]=riverPoint(t);
+    return [x-inset,z];
   }
-  beam([gantryX-4.4,gantryZ-1.65],[gantryX-4.4,gantryZ+1.65],gantryTop,.43,.43,metal);
-
+  for(const inset of [1.65,7.7]){
+    for(let i=1;i<riverFace.length;i++){
+      const along=([x,z])=>[x-inset,z];
+      beam(along(riverFace[i-1]),along(riverFace[i]),riverDeckY+.065,.155,.13,track);
+    }
+  }
+  const crown=riverDeckY+5.45;
+  const stations=[.55,.59];
+  const gantry=(t,d,h)=>{const [x,z]=deckPoint(t,d);return [x,h,z]};
+  for(const t of stations){
+    for(const d of [1.65,7.7]){
+      const low=riverDeckY+.42,side=d<4?1:-1;
+      strut(gantry(t,d,low),gantry(t,d,crown),.31,yellow);
+      beam(deckPoint(t-.009,d),deckPoint(t+.009,d),riverDeckY+.285,.47,.32,metal);
+      strut(gantry(t,d,crown-1.35),gantry(t,d+side*1.22,crown),.18,yellow);
+    }
+    beam(deckPoint(t,1.22),deckPoint(t,8.13),crown,.37,.45,yellow);
+  }
+  for(const d of [1.65,7.7]){
+    beam(deckPoint(.544,d),deckPoint(.596,d),crown,.36,.45,yellow);
+    strut(gantry(.55,d,riverDeckY+.5),gantry(.59,d,crown-.16),.09,yellow);
+    strut(gantry(.59,d,riverDeckY+.5),gantry(.55,d,crown-.16),.09,yellow);
+  }
+  beam(deckPoint(.55,4.4),deckPoint(.59,4.4),crown+.28,1.06,.33,metal);
+  beam(deckPoint(.56,4.4),deckPoint(.58,4.4),crown+.64,.72,.48,yellow);
+  for(const t of [.567,.573]){
+    strut(gantry(t,4.4,crown),gantry(t,4.4,crown-2.72),.033,metal);
+  }
+  beam(deckPoint(.566,4.4),deckPoint(.574,4.4),crown-2.73,.32,.26,yellow);
+  // Inspection walkway along the pond side.
+  for(const h of [.51,1.05]) beam(mouth,riverEnd,riverDeckY+h,.072,.072,track);
+  for(let i=0;i<=42;i++){
+    const [x,z]=lerp(mouth,riverEnd,i/42);
+    strut([x,riverDeckY,z],[x,riverDeckY+1.07,z],.073,track);
+  }
   // Broad concrete steps and a low landing run from the headworks toward
   // the west abutment. Fit the upper edge to the existing bank elevations.
   const steps=10;
@@ -291,7 +357,13 @@ export function createIrrigationIntake({scene,terrain,groundHeight,riverLevel,cl
     for(let rib=0;rib<4;rib++) beam(a,b,level+1.57+rib*.88,.47,.11,metal);
     const spindle=mesh(new T.BoxGeometry(.12,4.6,.12),metal);
     spindle.position.set(p[0],level+6.4,p[1]);
-    const actuator=mesh(new T.BoxGeometry(.46,.46,.46),metal);
+    // Support the hoist on a steel yoke tied into the deck.
+    for(const u of [-.12,.12]){
+      const [x,z]=lerp(gateWest,gateEast,t+u/bays);
+      strut([x,deckY+.26,z],[x,deckY+1.4,z],.115,track);
+    }
+    beam(lerp(gateWest,gateEast,t-.16/bays),lerp(gateWest,gateEast,t+.16/bays),deckY+1.36,.48,.14,metal);
+    const actuator=mesh(new T.BoxGeometry(.46,.46,.46),yellow);
     actuator.position.set(p[0],deckY+1.6,p[1]);
   }
   for(const [a,b] of [[gateWest,gateEast],[rearWest,rearEast]]){
@@ -337,7 +409,7 @@ export function createIrrigationIntake({scene,terrain,groundHeight,riverLevel,cl
   // Figure 5 in the 2016 hydraulic study puts the conveyance level about
   // 1.35 m below the river boundary. The change is inside the covered reach.
   buildMainCanal({group,level:level-1.35,groundHeight,concrete,wetConcrete,clock,
-    terrainMap:terrain.map,terrainUV});
+    bank,terrainUV});
   function stairHeight(x,z){
     if(z<terraceCrest[0][1]||z>terraceCrest.at(-1)[1]) return null;
     const end=terraceCrest.findIndex((point,i)=>i>0&&point[1]>=z);

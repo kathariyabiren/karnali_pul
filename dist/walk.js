@@ -14,7 +14,7 @@ import {createBoat as createMotorboat} from './motorboat.js?v=valley-detail';
 import {addPavementDetail,buildApproaches,setPavementUV} from './approaches.js?v=last-house';
 import {createBazarActivity} from './bazar-activity.js?v=scene-batches';
 import {buildChisapani} from './town.js?v=market-displays';
-import {createIrrigationIntake} from './irrigation.js?v=scene-batches';
+import {createIrrigationIntake} from './irrigation.js?v=headworks';
 
 const $ = selector => document.querySelector(selector);
 const scene = new T.Scene();
@@ -1323,13 +1323,32 @@ async function runWalkthrough(){
         // the approach basin bends it toward the covered main-canal inlet.
         float bend=smoothstep(97.,188.,p.y);
         vec2 inletDirection=normalize(mix(vec2(-1.,.23),vec2(-.16,1.),bend));
+        float gateChurn=0.;
+        if(intake){
+          // Local coordinates at the two mapped gate lines. Current spreads
+          // into the pond, then contracts again through the regulator.
+          vec2 inlet=p-vec2(-302.82,78.44);
+          vec2 sluice=p-vec2(-395.89,170.24);
+          vec2 axis=normalize(vec2(40.5,12.86));
+          float along=dot(sluice,axis);
+          float outfall=dot(sluice,vec2(-axis.y,axis.x));
+          float entry=dot(inlet,normalize(vec2(-84.74,14.82)));
+          float width=dot(inlet,normalize(vec2(14.82,84.74)));
+          float jets=smoothstep(.04,.35,abs(fract(along*8./42.49+.5)-.5));
+          gateChurn=(1.-smoothstep(1.,14.,abs(outfall-3.)))*jets*
+            step(0.,along)*step(along,42.49);
+          gateChurn+=.7*(1.-smoothstep(2.,13.,abs(entry-2.)))*
+            step(0.,width)*step(width,86.)*smoothstep(.05,.35,abs(fract(width*14./86.+.5)-.5));
+          gateChurn=min(1.,gateChurn);
+        }
         // Follow the turn onto the floodplain and the eastward braid.
         float westTurn=smoothstep(850.,1950.,p.y);
         vec2 channelDirection=normalize(vec2(mix(mix(.40,-.51,westTurn),.58,eastBraid),1.));
         vec2 direction=intake?inletDirection:normalize(mix(vec2(0.,1.),channelDirection,reach));
         vec2 across=vec2(direction.y,-direction.x);
-        vec2 flowPoint=vec2(dot(p,across),dot(p,direction));
-        vec2 localSlope=waterSlope(flowPoint,footprint,flowScale)*mix(.45,1.,flowScale);
+        vec2 flowOrigin=intake?p-vec2(-346.,153.):p;
+        vec2 flowPoint=vec2(dot(flowOrigin,across),dot(flowOrigin,direction));
+        vec2 localSlope=waterSlope(flowPoint,footprint,flowScale)*mix(.45,1.,flowScale+.58*gateChurn);
         vec2 slope=across*localSlope.x+direction*localSlope.y;
         vec2 driftDirection=mix(vec2(-.25,.88),direction*.92,reach);
         vec3 view=normalize(cameraPosition-point);
@@ -1406,6 +1425,11 @@ async function runWalkthrough(){
         float bankFoam=(1.-smoothstep(.53,.73,channel.g))*smoothstep(.55,.85,bankBreakup);
         bankFoam+=smoothstep(.74,.93,shear)*smoothstep(.55,.81,sediment)*.65;
         bankFoam*=mix(.48,1.8*bubbles,foamFade);
+        if(intake){
+          float froth=noise((flowPoint-vec2(0.,time*1.3))*vec2(.83,.54)+shear);
+          color=mix(color,vec3(.61,.74,.69)*waterLight,gateChurn*
+            (.075+.42*smoothstep(.39,.89,froth)*(.65+bubbles*foamFade)));
+        }
         color+=vec3(.24,.31,.30)*waterLight*trailGlint*bubbles*foamFade;
         color=mix(color,vec3(.57,.60,.52)*waterLight,bankFoam*.21);
         color+=vec3(.077,.105,.093)*waterLight*trailGlint*(1.-.28*shade);
