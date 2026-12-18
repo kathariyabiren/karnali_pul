@@ -10,7 +10,7 @@ import {addCloudShadows,addTerrainDetail,cloudShadowSource,createSkyMaterial} fr
 import {addVegetation} from './vegetation.js?v=open-canopy';
 import {createBoat,raftLength,raftWidth} from './boat.js?v=valley-detail';
 import {createBoat as createMotorboat} from './motorboat.js?v=valley-detail';
-import {addPavementDetail,buildApproaches,setPavementUV} from './approaches.js?v=open-canopy';
+import {addPavementDetail,buildApproaches,setPavementUV} from './approaches.js?v=inner-lanes';
 import {createBazarActivity} from './bazar-activity.js?v=scene-batches';
 import {buildChisapani} from './town.js?v=market-displays';
 import {createIrrigationIntake} from './irrigation.js?v=scene-batches';
@@ -971,8 +971,9 @@ async function runWalkthrough(){
     terrainSurface:terrain.material,
     setTerrainUV:(buffer,index,x,z)=>buffer.setXY(index,worldToU(x,z)/gridWidth,1-worldToV(x,z)/gridHeight)});
 
+  const streetGround=(x,z)=>highways.fillHeight(x,z,meshHeight(x,z));
   const townContains=await buildChisapani({scene,contactMap,night:sky.material.uniforms.night,footprints:mapData.buildings,
-    heightAt:meshHeight,
+    heightAt:streetGround,
     roadNear:highways.nearest,fitFootprint:highways.fitBuildingFootprint,random});
   function sampleVegetationGround(x,z){
     if(irrigation.contains(x,z)||(Math.abs(z)<15&&x>xStart-55&&x<xEnd+55)) return null;
@@ -1053,6 +1054,8 @@ async function runWalkthrough(){
     [-329,-13,9.6],[-335,-20,7.2],[-358,-16,7.5],
     [-330,15,8.8],[-338,12,7.6],[-352,10,7.8],[-374,18,8.3],[-383,12,6.9]
   ],true);
+  highways.lightStreets(streetGround,(x,z)=>townContains(x,z)||nearVerge(x,z,5)||
+    irrigation.contains(x,z),sky.material.uniforms.night);
   // Gravel bars and exposed river edges. Use the rendered terrain to seat
   // each stone, and a separate seed so scenery changes do not move the town.
   function addRiverStones(){

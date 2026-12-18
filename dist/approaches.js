@@ -1,4 +1,5 @@
 import * as T from 'three';
+import {streetWear,addStreetLights} from './bazar-streets.js';
 import {addGroundTiles} from './ground-tiles.js';
 import {noiseSource} from './landscape.js?v=valley-detail';
 
@@ -13,13 +14,18 @@ export function setPavementUV(uv,index,x,z){
   uv.setXY(index,x/12,z/6);
 }
 
-export function addPavementDetail(surface,gravel=false,marketShoulder=false){
-  surface.customProgramCacheKey=()=>marketShoulder?'market-shoulder':gravel?'gravel-road':'asphalt-road';
+export function addPavementDetail(surface,gravel=false,marketShoulder=false,lanes=null){
+  surface.customProgramCacheKey=()=>lanes?'bazar-wear':marketShoulder?'market-shoulder':gravel?'gravel-road':'asphalt-road';
   surface.onBeforeCompile=shader=>{
+    if(lanes){
+      shader.uniforms.laneMap={value:lanes.map};
+      shader.uniforms.streetNight=lanes.night;
+    }
     shader.vertexShader=`varying vec2 pavementPosition;\n${shader.vertexShader}`
       .replace('#include <begin_vertex>',`#include <begin_vertex>
         pavementPosition=(modelMatrix*vec4(transformed,1.)).xz;`);
     shader.fragmentShader=`
+      ${lanes?'uniform sampler2D laneMap; uniform float streetNight;':''}
       varying vec2 pavementPosition;
       ${noiseSource}
       ${shader.fragmentShader}
@@ -44,7 +50,27 @@ export function addPavementDetail(surface,gravel=false,marketShoulder=false){
       vec3 pavementColor=texture2D(map,vMapUv).rgb*asphaltGrain;
       diffuseColor.rgb=mix(diffuseColor.rgb,pavementColor,merge);
       `:''}
-      `:`diffuseColor.rgb*=asphaltGrain;`}`);
+      `:`diffuseColor.rgb*=asphaltGrain;`}
+      ${lanes?`
+      vec2 plan=(asphalt+vec2(850.,570.))*(3./2048.);
+      vec2 border=min(plan,1.-plan);
+      vec4 lane=texture2D(laneMap,plan);
+      float insideTown=smoothstep(0.,.016,min(border.x,border.y));
+      vec3 profile=lane.rgb*insideTown;
+      float pool=(1.-lane.a)*streetNight*insideTown;
+      if(profile.r>.01){
+        float grit=valueNoise(rotateNoise(asphalt)*15.+coarse*3.)-.5;
+        float brokenEdge=profile.r+(irregular-.5)*.42+grit*.24;
+        float dust=(1.-smoothstep(.34,1.,brokenEdge))*smoothstep(.02,.31,profile.r);
+        float dirt=profile.b*(.66+.18*wear);
+        float wheel=profile.g*(.48+.52*irregular);
+        vec3 earth=vec3(.242,.177,.116)*(.64+.57*coarse+.23*irregular+grit*.36*detail);
+        earth*=.65+diffuseColor.g*2.;
+        diffuseColor.rgb=mix(diffuseColor.rgb,earth,max(dirt,dust*.87));
+        diffuseColor.rgb*=1.-wheel*(.20+.16*dirt);
+      }`:''}`);
+    if(lanes) shader.fragmentShader=shader.fragmentShader.replace('#include <emissivemap_fragment>',
+      'totalEmissiveRadiance+=diffuseColor.rgb*vec3(1.,.69,.34)*pool;');
   };
 }
 
@@ -462,7 +488,8 @@ export async function buildApproaches({data,network,scene,start,end,grade,deckSu
   }
 
   const paved=new T.MeshStandardMaterial({map:roadTexture,roughness:1,side:T.DoubleSide});
-  addPavementDetail(paved);
+  const wear=streetWear(sideStreets);
+  addPavementDetail(paved,false,false,wear);
   paved.polygonOffset=true;
   paved.polygonOffsetFactor=-1;
   paved.polygonOffsetUnits=-1;
@@ -1115,6 +1142,9 @@ export async function buildApproaches({data,network,scene,start,end,grade,deckSu
       }
     }
   }
-  return {nearest,fillHeight,fitBuildingFootprint,terrainDistance,roadPose,highwayVergeSites,westVergeSites,trafficRoute,addRoadsideGround,addTerrainConnectors,junctionGrade,junctionHeight,clearRoadTerrain,clearJunctionTerrain,townStop:spot(west,89),eastStop:spot(east,228),
+  function lightStreets(ground,occupied,night){
+    addStreetLights({scene,paths:sideStreets,pose:roadPose,nearest,ground,occupied,night,wear});
+  }
+  return {lightStreets,nearest,fillHeight,fitBuildingFootprint,terrainDistance,roadPose,highwayVergeSites,westVergeSites,trafficRoute,addRoadsideGround,addTerrainConnectors,junctionGrade,junctionHeight,clearRoadTerrain,clearJunctionTerrain,townStop:spot(west,89),eastStop:spot(east,228),
     westHighwayStop:spot(west,west.at(-1).distance-140),eastHighwayStop:spot(east,east.at(-1).distance-140)};
 }
