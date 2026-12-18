@@ -10,7 +10,7 @@ import {addCloudShadows,addTerrainDetail,cloudShadowSource,createSkyMaterial} fr
 import {addVegetation} from './vegetation.js?v=open-canopy';
 import {createBoat,raftLength,raftWidth} from './boat.js?v=valley-detail';
 import {createBoat as createMotorboat} from './motorboat.js?v=valley-detail';
-import {addPavementDetail,buildApproaches,setPavementUV} from './approaches.js?v=inner-lanes';
+import {addPavementDetail,buildApproaches,setPavementUV} from './approaches.js?v=highway-lamps';
 import {createBazarActivity} from './bazar-activity.js?v=scene-batches';
 import {buildChisapani} from './town.js?v=market-displays';
 import {createIrrigationIntake} from './irrigation.js?v=scene-batches';

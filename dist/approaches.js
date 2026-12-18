@@ -1,5 +1,5 @@
 import * as T from 'three';
-import {streetWear,addStreetLights} from './bazar-streets.js';
+import {streetWear,addStreetLights} from './bazar-streets.js?v=highway-lamps';
 import {addGroundTiles} from './ground-tiles.js';
 import {noiseSource} from './landscape.js?v=valley-detail';
 
@@ -18,6 +18,7 @@ export function addPavementDetail(surface,gravel=false,marketShoulder=false,lane
   surface.customProgramCacheKey=()=>lanes?'bazar-wear':marketShoulder?'market-shoulder':gravel?'gravel-road':'asphalt-road';
   surface.onBeforeCompile=shader=>{
     if(lanes){
+      shader.uniforms.laneScale={value:lanes.scale};
       shader.uniforms.laneMap={value:lanes.map};
       shader.uniforms.streetNight=lanes.night;
     }
@@ -25,7 +26,7 @@ export function addPavementDetail(surface,gravel=false,marketShoulder=false,lane
       .replace('#include <begin_vertex>',`#include <begin_vertex>
         pavementPosition=(modelMatrix*vec4(transformed,1.)).xz;`);
     shader.fragmentShader=`
-      ${lanes?'uniform sampler2D laneMap; uniform float streetNight;':''}
+      ${lanes?'uniform sampler2D laneMap; uniform vec2 laneScale; uniform float streetNight;':''}
       varying vec2 pavementPosition;
       ${noiseSource}
       ${shader.fragmentShader}
@@ -52,7 +53,7 @@ export function addPavementDetail(surface,gravel=false,marketShoulder=false,lane
       `:''}
       `:`diffuseColor.rgb*=asphaltGrain;`}
       ${lanes?`
-      vec2 plan=(asphalt+vec2(850.,570.))*(3./2048.);
+      vec2 plan=(asphalt+vec2(850.,570.))*laneScale;
       vec2 border=min(plan,1.-plan);
       vec4 lane=texture2D(laneMap,plan);
       float insideTown=smoothstep(0.,.016,min(border.x,border.y));
@@ -1143,7 +1144,7 @@ export async function buildApproaches({data,network,scene,start,end,grade,deckSu
     }
   }
   function lightStreets(ground,occupied,night){
-    addStreetLights({scene,paths:sideStreets,pose:roadPose,nearest,ground,occupied,night,wear});
+    addStreetLights({scene,paths:sideStreets,west,junctionHeight,pose:roadPose,nearest,ground,occupied,night,wear});
   }
   return {lightStreets,nearest,fillHeight,fitBuildingFootprint,terrainDistance,roadPose,highwayVergeSites,westVergeSites,trafficRoute,addRoadsideGround,addTerrainConnectors,junctionGrade,junctionHeight,clearRoadTerrain,clearJunctionTerrain,townStop:spot(west,89),eastStop:spot(east,228),
     westHighwayStop:spot(west,west.at(-1).distance-140),eastHighwayStop:spot(east,east.at(-1).distance-140)};
