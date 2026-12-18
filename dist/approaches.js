@@ -716,6 +716,37 @@ export async function buildApproaches({data,network,scene,start,end,grade,deckSu
     return pieces;
   }
 
+  // Index the visible fill triangles once. A walker leaving the pavement
+  // follows the shoulder right down to its seam with the elevation mesh.
+  const fillCells=new Map();
+  function indexWalkSurface(geometry){
+    const pos=geometry.attributes.position,idx=geometry.index;
+    for(let i=0;i<(idx?.count??pos.count);i+=3){
+      const a=idx?idx.getX(i):i,b=idx?idx.getX(i+1):i+1,c=idx?idx.getX(i+2):i+2;
+      const ax=pos.getX(a),az=pos.getZ(a),ay=pos.getY(a);
+      const bx=pos.getX(b)-ax,bz=pos.getZ(b)-az,cx=pos.getX(c)-ax,cz=pos.getZ(c)-az;
+      const det=bx*cz-bz*cx;
+      if(Math.abs(det)<1e-8) continue;
+      const triangle={ax,az,ay,bx,bz,cx,cz,by:pos.getY(b)-ay,cy:pos.getY(c)-ay,det};
+      const x0=Math.floor((ax+Math.min(0,bx,cx))/16),x1=Math.floor((ax+Math.max(0,bx,cx))/16);
+      const z0=Math.floor((az+Math.min(0,bz,cz))/16),z1=Math.floor((az+Math.max(0,bz,cz))/16);
+      for(let x=x0;x<=x1;x++) for(let z=z0;z<=z1;z++){
+        const key=x+','+z;
+        if(!fillCells.has(key)) fillCells.set(key,[]);
+        fillCells.get(key).push(triangle);
+      }
+    }
+  }
+  function fillHeight(x,z,ground){
+    const triangles=fillCells.get(Math.floor(x/16)+','+Math.floor(z/16));
+    if(!triangles) return ground;
+    for(const t of triangles){
+      const dx=x-t.ax,dz=z-t.az;
+      const u=(dx*t.cz-dz*t.cx)/t.det,v=(t.bx*dz-t.bz*dx)/t.det;
+      if(u>=-1e-6&&v>=-1e-6&&u+v<=1.000001) ground=Math.max(ground,t.ay+u*t.by+v*t.cy);
+    }
+    return ground;
+  }
   function addRoadsideGround({heightAt,surface,setTerrainUV}){
     const positions=[],indices=[];
     for(const path of paths){
@@ -833,6 +864,7 @@ export async function buildApproaches({data,network,scene,start,end,grade,deckSu
     geometry.setIndex(visible);
     geometry.computeVertexNormals();
     const ground=new T.Mesh(geometry,surface);
+    indexWalkSurface(geometry);
     ground.name='Road shoulders and embankments';
     ground.receiveShadow=true;
     scene.add(ground);
@@ -924,6 +956,7 @@ export async function buildApproaches({data,network,scene,start,end,grade,deckSu
       geometry.setAttribute('uv',uv);
       geometry.computeVertexNormals();
       const mesh=new T.Mesh(geometry,surface);
+      indexWalkSurface(geometry);
       mesh.name=name;
       mesh.receiveShadow=true;
       scene.add(mesh);
@@ -1068,6 +1101,6 @@ export async function buildApproaches({data,network,scene,start,end,grade,deckSu
       }
     }
   }
-  return {nearest,fitBuildingFootprint,terrainDistance,roadPose,highwayVergeSites,trafficRoute,addRoadsideGround,addTerrainConnectors,junctionGrade,junctionHeight,clearRoadTerrain,clearJunctionTerrain,townStop:spot(west,89),eastStop:spot(east,228),
+  return {nearest,fillHeight,fitBuildingFootprint,terrainDistance,roadPose,highwayVergeSites,trafficRoute,addRoadsideGround,addTerrainConnectors,junctionGrade,junctionHeight,clearRoadTerrain,clearJunctionTerrain,townStop:spot(west,89),eastStop:spot(east,228),
     westHighwayStop:spot(west,west.at(-1).distance-140),eastHighwayStop:spot(east,east.at(-1).distance-140)};
 }

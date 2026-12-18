@@ -8,8 +8,8 @@ import {addCloudShadows,addTerrainDetail,cloudShadowSource,createSkyMaterial} fr
 import {addVegetation} from './vegetation.js?v=canopy-and-cattle';
 import {createBoat,raftLength,raftWidth} from './boat.js?v=blue-rd365xl';
 import {createBoat as createMotorboat} from './motorboat.js';
-import {addPavementDetail,buildApproaches,setPavementUV} from './approaches.js?v=solid-roadside-signs';
-import {createBazarActivity} from './bazar-activity.js?v=traffic-and-riders';
+import {addPavementDetail,buildApproaches,setPavementUV} from './approaches.js?v=free-walk';
+import {createBazarActivity} from './bazar-activity.js?v=wandering-herd';
 import {buildChisapani} from './town.js?v=stable-building-depth';
 import {createIrrigationIntake} from './irrigation.js?v=seam-overlap';
 
@@ -1364,18 +1364,14 @@ async function runWalkthrough(){
       if(!ground) continue;
       const index=meadowCows.length;
       const yaw=index*2.4;
-      const radius=1.95;
-      const loop=new T.EllipseCurve(x-Math.cos(yaw)*radius,z-Math.sin(yaw)*radius,
-        radius,radius,0,2*Math.PI,false,yaw);
-      const path=index%3===0&&loop.getSpacedPoints(20).every(p=>meadowGround(p.x,p.y))?loop:null;
-      meadowCows.push({x,y:ground.y,z,yaw,path});
+      meadowCows.push({x,y:ground.y,z,yaw});
       if(++herdSize>=4) break;
     }
   }
   const audio=createSceneAudio();
   const vehicleSounds=[];
   const activity=createBazarActivity({scene,roadPose:highways.roadPose,trafficRoute:highways.trafficRoute,
-    bridgeLength:xEnd-xStart,boatTrips,boatWakes,boatWakeStrengths,meadowCows,heightAt:meshHeight,townContains,
+    bridgeLength:xEnd-xStart,boatTrips,boatWakes,boatWakeStrengths,meadowCows,meadowGround,heightAt:meshHeight,townContains,
     stalls:[]});
 
   function sail(dt,throttle,steering,boost){
@@ -1463,33 +1459,35 @@ async function runWalkthrough(){
   const drive=createDrive({scene,roadAt:drivingRoad,buildingAt:townContains});
   const driveSpeed=$('#drive-speed');
   let drivingSpeed=0;
-  function walkingHeight(x,z){
-    if(x>=xStart&&x<=xEnd&&Math.abs(z)<=4.42) return deckSurface(x,z);
-    const apronHeight=irrigation.stairHeight(x,z)??highways.junctionHeight(x,z);
-    if(apronHeight!==null) return apronHeight;
+  const eyeHeight=1.72;
+  function withinMap(position,x,z){
+    const east=(clamp(worldToU(x,z),1,gridWidth-sampleStep-1)-originU)*pixelMeters;
+    const south=(clamp(worldToV(x,z),1,gridHeight-sampleStep-1)-originV)*pixelMeters;
+    position.x=east*axisEast+south*axisSouth;
+    position.z=-east*axisSouth+south*axisEast;
+  }
+  function onDeck(x,z,eyeY){
+    return x>=xStart&&x<=xEnd&&Math.abs(z)<=4.42&&eyeY>=deckSurface(x,z)-.4;
+  }
+  function walkingHeight(x,z,eyeY=Infinity){
+    if(onDeck(x,z,eyeY)) return deckSurface(x,z);
+    const apron=irrigation.stairHeight(x,z)??highways.junctionHeight(x,z);
+    if(apron!==null) return apron;
     const road=highways.nearest(x,z);
-    return road?(road.surfaceY??(road.y-.015*Math.min(road.distance,road.width))):deckSurface(x,z);
+    if(road&&road.distance<=road.width) return road.surfaceY??(road.y-.015*road.distance);
+    const ground=highways.fillHeight(x,z,meshHeight(x,z));
+    const waterPixel=maskPixels[pixelIndex(worldToU(x,z),worldToV(x,z))]/255;
+    const wet=waterPixel>=T.MathUtils.lerp(.54,.36,T.MathUtils.smoothstep(z,250,610));
+    // Wade on the bed in the shallows, keeping eye level above deep water.
+    return wet?Math.max(ground,waterLevel(z)-1.34):ground;
   }
   function moveWalker(x,z){
-    if(irrigation.stairHeight(x,z)!==null||highways.junctionHeight(x,z)!==null){
-      viewer.x=x;
-      viewer.z=z;
-      return;
-    }
-    const road=highways.nearest(x,z);
-    if(x>=xStart&&x<=xEnd&&(!road||Math.abs(z)<road.distance)){
-      viewer.x=x;
-      viewer.z=clamp(z,-4.41,4.41);
-    }else if(road){
-      const edge=road.width+.62;
-      const ratio=Math.min(1,edge/Math.max(.0001,road.distance));
-      viewer.x=T.MathUtils.lerp(road.x,x,ratio);
-      viewer.z=T.MathUtils.lerp(road.z,z,ratio);
-    }
+    withinMap(viewer,x,z);
+    viewer.y=walkingHeight(viewer.x,viewer.z,viewer.y)+eyeHeight;
   }
   function jump(index){
     const stop=stops[index];
-    viewer.set(stop.x,walkingHeight(stop.x,stop.z)+1.72,stop.z);
+    viewer.set(stop.x,walkingHeight(stop.x,stop.z)+eyeHeight,stop.z);
     walkView.yaw=stop.yaw;
     walkView.pitch=stop.pitch;
     if(mode==='walk'){
@@ -1516,7 +1514,7 @@ async function runWalkthrough(){
     }
     if(next==='fly'){
       if(mode==='walk'||mode==='drive'){
-        flightPosition.set(viewer.x,walkingHeight(viewer.x,viewer.z)+42,viewer.z);
+        flightPosition.set(viewer.x,viewer.y-eyeHeight+42,viewer.z);
         pitch=-.32;
       }else{
         flightPosition.set(-128,deck+128,192);
@@ -1533,7 +1531,11 @@ async function runWalkthrough(){
       yaw=0;
       pitch=.13;
     }
-    if(next==='walk'){
+    if(next==='walk'&&mode==='fly'){
+      viewer.y=flightPosition.y;
+      moveWalker(flightPosition.x,flightPosition.z);
+      pitch=clamp(pitch,-.55,.55);
+    }else if(next==='walk'){
       yaw=walkView.yaw;
       pitch=walkView.pitch;
     }
@@ -1560,8 +1562,8 @@ async function runWalkthrough(){
     $('#mode-actions').hidden=controlText.hidden=$('#reticle').hidden=!active;
     $('#touch').hidden=!active||!touchDevice;
     $('#touch-flight').hidden=!flying||!touchDevice;
-    toggleFlight.textContent=boating?'Back to bridge':flying?'Land on bridge':'Fly';
-    toggleFlight.title=boating?'Return to your last position on the bridge':flying?'Return to your last position on the bridge (F)':'Enter flight mode (F)';
+    toggleFlight.textContent=boating?'Back to walk':flying?'Land here':'Fly';
+    toggleFlight.title=boating?'Return to your last walking position':flying?'Walk at this location (F)':'Enter flight mode (F)';
     if(driving){
       controlText.innerHTML=touchDevice
         ? 'Drag the dial to steer and set speed · Drag the scene to look'
@@ -1790,10 +1792,7 @@ async function runWalkthrough(){
         const speed=directionDial.active||boost?145:42;
         const step=dt*speed/Math.max(1,Math.hypot(dx,dz,vertical));
         const nextX=flightPosition.x+dx*step,nextZ=flightPosition.z+dz*step;
-        const east=(clamp(worldToU(nextX,nextZ),1,gridWidth-sampleStep-1)-originU)*pixelMeters;
-        const south=(clamp(worldToV(nextX,nextZ),1,gridHeight-sampleStep-1)-originV)*pixelMeters;
-        flightPosition.x=east*axisEast+south*axisSouth;
-        flightPosition.z=-east*axisSouth+south*axisEast;
+        withinMap(flightPosition,nextX,nextZ);
         const {x,z}=flightPosition;
         const bridgeFloor=x>xStart-36&&x<xEnd+36&&Math.abs(z)<7
           ? deckSurface(x,z) : -Infinity;
@@ -1807,15 +1806,15 @@ async function runWalkthrough(){
         const step=dt*speed/Math.max(1,Math.hypot(dx,dz));
         moveWalker(viewer.x+dx*step,viewer.z+dz*step);
         camera.position.copy(viewer);
-        camera.position.y=walkingHeight(viewer.x,viewer.z)+1.72;
+
         if((forward||lateral)&&!motion.matches){
           stride+=dt*speed*Math.min(1,Math.hypot(dx,dz))*3;
           camera.position.y+=Math.sin(stride)*.031;
         }
         const meters=clamp(Math.round(viewer.x-xStart),0,500);
-        const approach=viewer.x<xStart||viewer.x>xEnd||Math.abs(viewer.z)>4.42;
+        const approach=!onDeck(viewer.x,viewer.z,viewer.y);
         const road=approach?highways.nearest(viewer.x,viewer.z):null;
-        $('#distance').textContent=road?.area??(meters+' / 500 m');
+        $('#distance').textContent=approach?(road&&road.distance<=road.width?road.area:'Off road'):(meters+' / 500 m');
         $('#position').style.left=(meters/5)+'%';
       }
       camera.rotation.set(pitch,yaw,0);

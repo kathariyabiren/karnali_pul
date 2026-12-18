@@ -811,7 +811,97 @@ function selectModel(actor,detailed,group,build){
   return actor.variant;
 }
 
-export function createBazarActivity({scene,roadPose,trafficRoute,bridgeLength,boatTrips,boatWakes=[],boatWakeStrengths=[],meadowCows,heightAt,stalls,townContains}){
+function createHerd(sites,ground){
+  const herd=sites.map((home,index)=>({home,index,pose:{...home},cow:null}));
+  function reset(){
+    for(const animal of herd){
+      Object.assign(animal.pose,animal.home);
+      animal.state='graze';
+      animal.start=-2;
+      animal.until=animal.index%3===0?0:2+Math.random()*9;
+      animal.stride=0;
+      animal.pace=0;
+      animal.graze=1;
+    }
+  }
+  function choosePatch(animal){
+    const {home,pose}=animal;
+    for(let attempt=0;attempt<12;attempt++){
+      const angle=Math.random()*Math.PI*2;
+      const distance=2.6+Math.random()*5.6;
+      const dx=Math.sin(angle)*distance,dz=Math.cos(angle)*distance;
+      const x=pose.x+dx,z=pose.z+dz;
+      if(Math.hypot(x-home.x,z-home.z)>15) continue;
+      // Reserve space for neighbours and check the whole leg at metre intervals.
+      if(herd.some(other=>{
+        if(other===animal) return false;
+        const end=other.state==='walk'||other.state==='turn'?other.target:other.pose;
+        return [other.pose,end].some(p=>{
+          const t=T.MathUtils.clamp(((p.x-pose.x)*dx+(p.z-pose.z)*dz)/(distance*distance),0,1);
+          return (pose.x+t*dx-p.x)**2+(pose.z+t*dz-p.z)**2<2.2**2;
+        });
+      })) continue;
+      const steps=Math.ceil(distance/.85);
+      let sample;
+      for(let i=1;i<=steps;i++){
+        sample=ground(pose.x+dx*i/steps,pose.z+dz*i/steps);
+        if(!sample) break;
+      }
+      if(sample) return {x,z,y:sample.y,angle:Math.atan2(dx,dz),distance};
+    }
+    return null;
+  }
+  function update(animal,time){
+    const {pose}=animal;
+    if(time>=animal.until){
+      if(animal.state==='walk'){
+        Object.assign(pose,{x:animal.target.x,y:animal.target.y,z:animal.target.z});
+        animal.stride+=animal.target.distance*4.7;
+        animal.state='graze';
+        animal.until=time+6+Math.random()*12;
+      }else if(animal.state==='turn'){
+        pose.yaw=animal.target.angle;
+        animal.state='walk';
+        animal.from={...pose};
+        animal.until=time+animal.target.distance/(.65+Math.random()*.36);
+      }else{
+        animal.target=choosePatch(animal);
+        if(animal.target){
+          const delta=animal.target.angle-pose.yaw;
+          animal.turn=Math.atan2(Math.sin(delta),Math.cos(delta));
+          animal.fromYaw=pose.yaw;
+          animal.state='turn';
+          animal.until=time+1.1+Math.abs(animal.turn)*.68;
+        }else animal.until=time+2+Math.random()*3;
+      }
+      animal.start=time;
+    }
+    const t=T.MathUtils.clamp((time-animal.start)/(animal.until-animal.start),0,1);
+    const blend=t*t*(3-2*t);
+    animal.pace=0;
+    animal.step=animal.stride;
+    animal.graze=0;
+    if(animal.state==='walk'){
+      const {from,target}=animal;
+      pose.x=T.MathUtils.lerp(from.x,target.x,blend);
+      pose.z=T.MathUtils.lerp(from.z,target.z,blend);
+      pose.y=T.MathUtils.lerp(from.y,target.y,blend);
+      animal.pace=4*t*(1-t);
+      animal.step+=target.distance*blend*4.7;
+    }else if(animal.state==='turn'){
+      pose.yaw=animal.fromYaw+animal.turn*blend;
+      animal.pace=.34*Math.abs(animal.turn)/Math.PI*Math.sin(Math.PI*t);
+      animal.step+=blend*2*Math.PI;
+    }else{
+      animal.graze=T.MathUtils.smoothstep(time-animal.start,0,1.25)*
+        T.MathUtils.smoothstep(animal.until-time,0,1.35);
+    }
+  }
+  reset();
+  return {herd,reset,update};
+}
+
+export function createBazarActivity({scene,roadPose,trafficRoute,bridgeLength,boatTrips,boatWakes=[],boatWakeStrengths=[],meadowCows,meadowGround,heightAt,stalls,townContains}){
   const group=new T.Group();
   group.name='Chisapani Bazar activity';
   scene.add(group);
@@ -852,10 +942,7 @@ export function createBazarActivity({scene,roadPose,trafficRoute,bridgeLength,bo
   }
   let vehicles=[],streetTraffic=[],walkers=[],vendors=[],boats=[];
   let sessionSeed=Math.floor(Math.random()*2**32),sessionStart=0;
-  const livestock=meadowCows.map(({path,...pose},index)=>({pose,path,index,cow:null}));
-  const cowPoint=new T.Vector2();
-  const cowTangent=new T.Vector2();
-  const grazingPose={x:0,y:0,z:0,yaw:0};
+  const cattle=createHerd(meadowCows,meadowGround);
   const boatActors=boatTrips.map((trip,index)=>({...trip,index,model:null,riders:[]}));
   const extraBoats=new Map();
   const boatPoint=new T.Vector2();
@@ -1043,6 +1130,7 @@ export function createBazarActivity({scene,roadPose,trafficRoute,bridgeLength,bo
     startSession(density,seconds){
       sessionSeed=Math.floor(Math.random()*2**32);
       sessionStart=seconds;
+      cattle.reset();
       populate(density);
     },
     setDensity:populate,
@@ -1093,7 +1181,8 @@ export function createBazarActivity({scene,roadPose,trafficRoute,bridgeLength,bo
         for(const wheel of rolling) wheel.rotation.x=travel/(model.userData.wheelRadius??.344);
         if(pedal) pedal(travel*1.45);
       }
-      for(const animal of livestock){
+      for(const animal of cattle.herd){
+        cattle.update(animal,seconds);
         if(!inView(animal.pose,camera)){
           if(animal.cow?.model.parent===group) group.remove(animal.cow.model);
           continue;
@@ -1104,31 +1193,17 @@ export function createBazarActivity({scene,roadPose,trafficRoute,bridgeLength,bo
           group.add(model);
           model.scale.setScalar(.91+(animal.index%4)*.062);
         }
-        const period=35+animal.index%4*3;
-        const travelTime=period*.62;
-        const elapsed=wrap(seconds+animal.index*7.1,period);
-        const moving=Boolean(animal.path&&elapsed<travelTime);
-        const pose=animal.path?grazingPose:animal.pose;
-        if(animal.path){
-          const phase=Math.min(1,elapsed/travelTime);
-          animal.path.getPointAt(phase,cowPoint);
-          animal.path.getTangentAt(phase,cowTangent);
-          pose.x=cowPoint.x;
-          pose.z=cowPoint.y;
-          pose.y=heightAt(pose.x,pose.z);
-          pose.yaw=Math.atan2(cowTangent.x,cowTangent.y);
-        }
+        const {pose,pace,step,graze}=animal;
+        pose.y=heightAt(pose.x,pose.z);
         applyPose(model,pose,1);
-        const gait=moving?Math.sin(seconds*6.0+animal.index):0;
         for(const {leg,knee,phase} of legs){
-          const step=moving?seconds*4.1+animal.index+phase:0;
-          leg.rotation.x=Math.sin(step)*.22;
-          knee.rotation.x=moving?Math.max(0,Math.cos(step))*.28:0;
+          leg.rotation.x=Math.sin(step+phase)*.24*pace;
+          knee.rotation.x=Math.max(0,Math.cos(step+phase))*.29*pace;
         }
-        const grazing=moving?0:T.MathUtils.smoothstep(Math.sin(seconds*.29+animal.index),-.90,-.36);
-        head.position.y=1.12-.23*grazing;
-        head.rotation.x=.10+1.15*grazing+(moving?gait*.035:.026*Math.sin(seconds*3.3));
-        head.rotation.y=.105*Math.sin(seconds*.77+animal.index);
+        const rhythm=seconds*(2.8+.12*(animal.index%5))+animal.index;
+        head.position.y=1.12-.23*graze;
+        head.rotation.x=.10+1.15*graze+.035*(graze*Math.sin(rhythm)+pace*Math.sin(step));
+        head.rotation.y=(.10+.11*graze)*Math.sin(seconds*.67+animal.index);
         tail.rotation.z=.19*Math.sin(seconds*1.27+animal.index);
       }
       for(const boat of boats){
