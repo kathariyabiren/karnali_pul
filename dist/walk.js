@@ -1051,7 +1051,7 @@ async function runWalkthrough(){
   // Small pockets on either side of the west abutment, clear of the sign.
   plantVerge([
     [-329,-13,9.6],[-335,-20,7.2],[-358,-16,7.5],
-    [-330,15,8.8]
+    [-330,15,8.8],[-338,12,7.6],[-352,10,7.8],[-374,18,8.3],[-383,12,6.9]
   ],true);
   // Gravel bars and exposed river edges. Use the rendered terrain to seat
   // each stone, and a separate seed so scenery changes do not move the town.
