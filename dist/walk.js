@@ -1,20 +1,22 @@
-import {buildTransmission} from './transmission.js?v=glass-rings';
+import {flightFilter} from './antialias.js';
+import {buildTransmission} from './transmission.js?v=satin-steel';
 import {finish,headlamp,tailLamp} from './surface-detail.js';
 import * as T from 'three';
 import {addGroundTiles} from './ground-tiles.js';
 import {canalTerrainOffsets,canalTerrainRows,canalTerrainSpacing,canalTerrainStart} from './map/canal-elevation.js';
-import {createDrive} from './drive.js?v=valley-detail';
+import {createDrive} from './drive.js?v=cockpit';
 import {createSceneAudio} from './scene-audio.js?v=first-person-drive';
 import {createTouchDial} from './touch-dial.js?v=move-and-look';
 import {monitorMobileQuality} from './mobile-quality.js';
-import {addCloudShadows,addTerrainDetail,cloudShadowSource,createSkyMaterial} from './landscape.js?v=valley-detail';
-import {addVegetation} from './vegetation.js?v=power-line';
+import {addCloudShadows,addTerrainDetail,cloudShadowSource,createSkyMaterial} from './landscape.js?v=school-yard';
+import {addVegetation} from './vegetation.js?v=stable-flight';
 import {createBoat,raftLength,raftWidth} from './boat.js?v=valley-detail';
 import {createBoat as createMotorboat} from './motorboat.js?v=valley-detail';
-import {addPavementDetail,buildApproaches,setPavementUV} from './approaches.js?v=last-house';
-import {createBazarActivity} from './bazar-activity.js?v=scene-batches';
-import {buildChisapani} from './town.js?v=market-displays';
-import {createIrrigationIntake} from './irrigation.js?v=headworks';
+import {addPavementDetail,buildApproaches,setPavementUV} from './approaches.js?v=stair-landing';
+import {createBazarActivity} from './bazar-activity.js?v=road-wheels';
+import {buildChisapani} from './town.js?v=school-yard';
+import {addTelecomTower,inMastYard} from './telecom.js';
+import {createIrrigationIntake} from './irrigation.js?v=stair-landing';
 
 const $ = selector => document.querySelector(selector);
 const scene = new T.Scene();
@@ -150,12 +152,12 @@ const cube = new T.BoxGeometry();
 const concrete = finish(material(0x9e9a86),'concrete');
 const steel = finish(material(0xb7c99e,{metalness:.19,roughness:.67}),'paint');
 const rail = finish(material(0xb4b1aa,{metalness:.43,roughness:.46}),'metal');
-const stay = material(0xa6a6a0,{metalness:.25});
+const stay = material(0x526878,{metalness:.25});
 const joint = material(0x504d45);
 const towerSeam = material(0x6b8477);
 const towerSplice = finish(material(0xaabf97,{metalness:.19,roughness:.67}),'paint');
 const towerFastener = material(0x97af88,{metalness:.23,roughness:.62});
-const marker = material(0xb45634);
+const marker = material(0xe59361);
 const markerShape = new T.SphereGeometry(1,10,7);
 const lamp = material(0x676d64);
 const batches = new Map();
@@ -270,9 +272,7 @@ function addDeckAnchorage(x,pin,towerPoint,diameter){
   const frame=new T.Quaternion().setFromRotationMatrix(new T.Matrix4().makeBasis(normal,axis,vertical));
   const at=(along,offset=0)=>pin.clone().addScaledVector(axis,along).addScaledVector(vertical,offset);
 
-  // Continue through the housing face where the modeled cladding overlaps D.
-  const insideTower=towerPoint.clone().addScaledVector(axis,1.2);
-  beam(stay,[...insideTower],[...pin],diameter*.5,true);
+  addTowerSocket(pin,towerPoint,axis,diameter);
   const baseLength=crowded?.91:Math.max(1.03,Math.abs(pinX-x)+.38);
   const plate=crowded?bardiyaGusset:gussetPlate;
   const plateHeight=(pin.y-deckY-.08)/(crowded?.62:.40);
@@ -442,7 +442,7 @@ const topChord=-.48, bottomChord=topChord-3;
 function alongDeck(surface,x,next,z,offset,width,round=false){
   beam(surface,[x,deckSurface(x,z)+offset,z],[next,deckSurface(next,z)+offset,z],width,round);
 }
-function taperedBox(stations,side){
+function taperedBox(stations,side,surface=steel,closeBase=true){
   const points=[], indices=[];
   for(const [height,center,length,width] of stations){
     const z=side*center;
@@ -456,14 +456,15 @@ function taperedBox(stations,side){
     }
   }
   const cap=(stations.length-1)*4;
-  indices.push(0,1,2,0,2,3,cap,cap+2,cap+1,cap,cap+3,cap+2);
+  if(closeBase) indices.push(0,1,2,0,2,3);
+  indices.push(cap,cap+2,cap+1,cap,cap+3,cap+2);
   const geometry=new T.BufferGeometry();
   geometry.setAttribute('position',new T.Float32BufferAttribute(points,3));
   geometry.setIndex(indices);
   const faces=geometry.toNonIndexed();
   geometry.dispose();
   faces.computeVertexNormals();
-  const mesh=new T.Mesh(faces,steel);
+  const mesh=new T.Mesh(faces,surface);
   mesh.castShadow=mesh.receiveShadow=true;
   bridge.add(mesh);
 }
@@ -530,12 +531,121 @@ function detailTowerLeg(stations,side){
     }
   }
 }
+// The aerial views show a slot on each end face, centered on the
+// stay plane. Keep the measured outside taper and the scheduled pin axes.
+const socketDepth=1.94;
+const socketWeb=material(0x34413e,{metalness:.26,roughness:.79});
+function addTowerSocket(pin,top,axis,diameter){
+  // Measure inwards from either end face along the actual cable axis.
+  // The roof narrows above 116 m. Shorten the steep inner sockets so
+  // their collars remain above the upper crossbeam.
+  const run=Math.abs(axis.x);
+  const seat=top.clone().addScaledVector(axis,(Math.abs(top.x)-socketDepth)/run);
+  const face=3.2-.3*T.MathUtils.smoothstep(seat.y-deck,116,120);
+  const length=Math.min((face-.14-socketDepth)/run,1.78);
+  const at=d=>seat.clone().addScaledVector(axis,-d);
+  const rotation=new T.Quaternion().setFromUnitVectors(up,axis);
+  piece(pinHead,anchorPin,...at((length-.12)/2),.145,length+.12,.145,rotation);
+  piece(hexNut,towerSplice,...at(length),.197,.11,.197,rotation);
+  piece(pinHead,cableCover,...at(length+.095),.102,.12,.102,rotation);
+  beam(stay,[...seat],[...pin],diameter*.5,true);
+}
+function towerHead(stations,side){
+  const slot=.39;
+  for(const sign of [-1,1]){
+    const cheeks=stations.map(([h,z,length,width])=>{
+      const edge=z+sign*width/2,lip=trussOffset+sign*slot;
+      return [h,(edge+lip)/2,length,Math.abs(edge-lip)];
+    });
+    taperedBox(cheeks,side,steel,false);
+    // Shadowed steel returns are visible from oblique views, where the
+    // outer cheek otherwise conceals the entire back of the channel.
+    const lining=stations.map(([h,,length])=>[h,trussOffset+sign*(slot-.01),length-.06,.026]);
+    taperedBox(lining,side,socketWeb,false);
+    const [h,z,length,width]=cheeks.find(([height])=>height===106);
+    const outer=side*sign;
+    addTowerSplice(new T.Vector3(0,deck+h,side*z+outer*width/2),alongDeckAxis,
+      new T.Vector3(0,sign*.01275,outer).normalize(),length-.12);
+    for(const end of [-1,1]){
+      addTowerSplice(new T.Vector3(end*length/2,deck+h,side*z),acrossDeck,
+        new T.Vector3(end,0,0),width-.08);
+    }
+  }
+  const top=stations.at(-1)[0];
+  const web=stations.map(([h,,length])=>[h,trussOffset,Math.min(2*socketDepth,length-.02),2*slot+.015]);
+  taperedBox(web,side,socketWeb,false);
+  for(const sign of [-1,1]){
+    const z=side*(trussOffset+sign*slot);
+    for(const end of [-1,1]){
+      for(let i=1;i<stations.length;i++){
+        const edge=([h,,length])=>[end*(length/2-.025),deck+h,z];
+        beam(towerSeam,edge(stations[i-1]),edge(stations[i]),.064);
+      }
+    }
+  }
+
+  // Photo-scaled service deck and two open, inward-braced trestles.
+  const y=deck+top+.15,center=side*stations.at(-1)[1];
+  const at=(x,h,z)=>[x,y+h,center+z];
+  box(steel,0,y-.08,center,6.12,.16,3.64);
+  box(towerSeam,0,y+.022,center,1.22,.048,1.04);
+  box(towerSplice,0,y+.059,center,1.11,.04,.94);
+  for(const sign of [-1,1]){
+    for(const x of [-2.98,-1.49,0,1.49,2.98]){
+      beam(steel,at(x,0,sign*1.74),at(x,1.05,sign*1.74),.052);
+    }
+    for(const h of [.49,1.04]){
+      beam(steel,at(-3,h,sign*1.74),at(3,h,sign*1.74),.052);
+      beam(steel,at(sign*2.98,h,-1.74),at(sign*2.98,h,1.74),.052);
+    }
+    for(const z of [-.56,.56]){
+      const crown=at(sign*2.68,2.78,z);
+      for(const x of [sign*2.84,sign*.84]){
+        box(towerSplice,...at(x,.046,z),.34,.1,.27);
+        beam(steel,at(x,.075,z),crown,.115);
+      }
+      beam(steel,at(sign*2.78,1.14,z),at(sign*1.56,1.14,z),.071);
+    }
+    box(steel,...at(sign*2.68,2.8,0),.23,.14,1.46);
+    beam(steel,at(sign*2.78,1.14,-.56),at(sign*2.78,1.14,.56),.074);
+  }
+}
+// River photographs show flared plates at alternating Warren nodes.
+// Stamp the fastener rows into the finish so distant heads fade below a pixel.
+const nodeShape=new T.Shape([[-1.03,-.2],[1.03,-.2],[1.03,.43],[.73,.57],
+  [-.73,.57],[-1.03,.43]].map(([x,y])=>new T.Vector2(x,y)));
+const nodePlate=new T.ExtrudeGeometry(nodeShape,{depth:.14,bevelEnabled:false});
+const nodePaint=material(0xb7c99e,{metalness:.19,roughness:.67});
+nodePaint.onBeforeCompile=shader=>{
+  shader.vertexShader='varying vec2 plateXY;\n'+shader.vertexShader.replace('#include <begin_vertex>',
+    '#include <begin_vertex>\nplateXY=position.xy;');
+  shader.fragmentShader='varying vec2 plateXY;\n'+shader.fragmentShader.replace('#include <color_fragment>',`
+    #include <color_fragment>
+    vec2 grid=plateXY/0.115;
+    vec2 d=fract(grid+0.5)-0.5;
+    float pixel=max(length(fwidth(grid)),0.01);
+    float head=1.-smoothstep(.15-pixel*.5,.19+pixel*.5,length(d));
+    diffuseColor.rgb*=1.+head*(d.y*3.-.32)*(1.-smoothstep(.26,.9,pixel));
+  `);
+};
+const flipPlate=new T.Quaternion().setFromAxisAngle(acrossDeck,Math.PI);
+const serviceLine=material(0xc29a48);
+const railWeb=material(0x747675,{metalness:.31,roughness:.62});
+const postCap=new T.CylinderGeometry(.094,.094,.115,12,1,false,-Math.PI/2,Math.PI);
+postCap.rotateX(-Math.PI/2);
+postCap.rotateY(Math.PI/2);
+function railFoot(x,y,z){
+  box(rail,x,y+.015,z,.21,.03,.25);
+  for(const dx of [-.078,.078]) for(const dz of [-.099,.099]){
+    piece(hexNut,railWeb,x+dx,y+.04,z+dz,.014,.021,.014);
+  }
+}
 for(const side of [-1,1]){
   const edge=side*trussOffset;
   const walkRail=side*pedestrianRail, roadRail=side*trafficRail;
   for(let x=xStart;x<xEnd;x+=5){
     const next=x+5;
-    for(const h of [.37,.80,1.23]) alongDeck(rail,x,next,walkRail,h,.037,true);
+    for(const h of [.37,.80,1.23]) alongDeck(rail,x,next,walkRail,h,h===1.23?.046:.03,true);
     alongDeck(rail,x,next,roadRail,.38,.065,true);
     alongDeck(concrete,x,next,side*slabEdge,-.11,.225);
     sectionBeam(steel,[x,grade(x)+bottomChord,edge],[next,grade(next)+bottomChord,edge],trussSection.lower);
@@ -547,11 +657,28 @@ for(const side of [-1,1]){
     sectionBeam(steel,[x,grade(x)+bottomChord,edge],[x,grade(x)+topChord,edge],trussSection.vertical);
     box(steel,x,grade(x)+topChord,edge,.60,.51,.49);
     box(steel,x,grade(x)+bottomChord,edge,.60,.41,.47);
+    if(x>xStart&&x<170){
+      piece(nodePlate,nodePaint,x,grade(x)+y0,edge+side*.21-.07,1,1,1,lowAtStart?identity:flipPlate);
+      if(!lowAtStart&&staySchedule.some(([station])=>station===x)){
+        for(const dx of [-.9,-.45,0,.45,.9]){
+          box(steel,x+dx,grade(x+dx)-.58,edge+side*.33,.055,.62,.32);
+        }
+      }
+    }
+    const wire=(u,dip)=>[u,grade(u)-2.28-dip,edge+side*.4];
+    beam(serviceLine,wire(x,0),wire(x+2.5,.075),.028,true);
+    beam(serviceLine,wire(x+2.5,.075),wire(next,0),.028,true);
+    beam(steel,[x,grade(x)-2.28,edge],wire(x,0),.045);
   }
   for(let x=xStart;x<=xEnd;x+=2.5){
-    box(rail,x,deckSurface(x,walkRail)+.65,walkRail,.11,1.30,.13);
-    box(rail,x,deckSurface(x,roadRail)+.20,roadRail,.11,.40,.11);
-    box(joint,x,deckSurface(x,walkRail)+.010,walkRail,.21,.02,.21);
+    const y=deckSurface(x,walkRail),innerY=deckSurface(x,roadRail);
+    railFoot(x,y,walkRail);
+    railFoot(x,innerY,roadRail);
+    box(railWeb,x,y+.63,walkRail,.033,1.22,.16);
+    for(const dz of [-.084,.084]) box(rail,x,y+.63,walkRail+dz,.115,1.22,.02);
+    piece(postCap,rail,x,y+1.24,walkRail,1,1,1);
+    for(const h of [.37,.80,1.23]) box(rail,x,y+h,walkRail,.102,.138,.154);
+    box(railWeb,x,innerY+.19,roadRail,.09,.34,.112);
   }
 
   // Transverse and longitudinal tower views, part 5 page 15. The scanned
@@ -559,19 +686,32 @@ for(const side of [-1,1]){
   const stations=[
     [-5,towerOffset(-5),4.4,4.1], [0,towerOffset(0),4.75,4.30], [18,towerOffset(18),4.0,3.98],
     [43,towerOffset(43),3.75,3.63], [86,towerOffset(86),3.55,3.36],
-    [92,towerOffset(92),6.40,3.32], [116,towerOffset(116),6.40,3.32],
+    [92,towerOffset(92),6.40,3.32], [106,towerOffset(106),6.40,3.32], [116,towerOffset(116),6.40,3.32],
     [120,towerOffset(120),5.80,3.21]
   ];
-  taperedBox(stations,side);
+  const headStart=stations.findIndex(([h])=>h===86);
+  taperedBox(stations.slice(0,headStart+1),side);
   detailTowerLeg(stations,side);
+  towerHead(stations.slice(headStart),side);
+  let previousStay;
 
   for(const [index,[x,pinStation,pinElevation,towerStation,towerElevation]] of staySchedule.entries()){
     const pin=new T.Vector3(pinStation-cableTowerStation,pinElevation-cableElevationDatum,edge);
     const top=new T.Vector3(towerStation-cableTowerStation,towerElevation-cableElevationDatum,edge);
     const diameter=.083+(x<0?14-index:index-15)*.0036+(x>=160?.023:0);
     addDeckAnchorage(x,pin,top,diameter);
-    if(x===-290||x===170){
-      const bead=top.clone().lerp(pin,.105);
+    // The long outer pair carries a string of warning spheres. Fine
+    // cross ties link corresponding points on the fan.
+    if(x<0){
+      const ties=[.38,.62,.84].map(t=>top.clone().lerp(pin,t));
+      if(previousStay&&x<=-50){
+        ties.forEach((p,i)=>beam(stay,previousStay[i].toArray(),p.toArray(),.012,true));
+      }
+      previousStay=ties;
+    }
+    const marks=x===-290?[.105,.215,.325,.435,.545]:x===170?[.105]:[];
+    for(const fraction of marks){
+      const bead=top.clone().lerp(pin,fraction);
       piece(markerShape,marker,...bead,.457,.457,.457);
     }
   }
@@ -688,6 +828,13 @@ if(comparison){
 }
 
 async function runWalkthrough(){
+  // Feather the edge of the moving sun map for all shadow receivers.
+  // Only the directional light uses getShadow in this scene.
+  T.ShaderChunk.shadowmap_pars_fragment=T.ShaderChunk.shadowmap_pars_fragment.replace(
+    'return mix( 1.0, shadow, shadowIntensity );',`
+    vec2 edgeDistance=min(shadowCoord.xy,1.-shadowCoord.xy);
+    float coverage=smoothstep(0.,.11,min(edgeDistance.x,edgeDistance.y));
+    return mix(1.,shadow,shadowIntensity*coverage);`);
   // Preserve the modelled diameter up close and reserve a fraction of a
   // pixel of coverage for distant stays that would otherwise wink out.
   const cableViewport=new T.Vector4();
@@ -753,11 +900,11 @@ async function runWalkthrough(){
     }),
     textureLoader.loadAsync(asset('chisapani-sentinel.jpg').href),
     textureLoader.loadAsync(asset('chisapani-water.png?v=floodplain-top-view').href),
-    fetch(new URL('./map/chisapani.json?v=market-bend-junction',import.meta.url)).then(response=>{
+    fetch(new URL('./map/chisapani.json?v=school-perimeter',import.meta.url)).then(response=>{
       if(!response.ok) throw new Error('Unable to read the Chisapani road and building map');
       return response.json();
     }),
-    fetch(new URL('./map/road-network.json?v=bazar-street-layout',import.meta.url)).then(response=>{
+    fetch(new URL('./map/road-network.json?v=stair-landing',import.meta.url)).then(response=>{
       if(!response.ok) throw new Error('Unable to read the full road map');
       return response.json();
     })
@@ -824,6 +971,13 @@ async function runWalkthrough(){
         maskPixels[pixelIndex(u,v-step)],maskPixels[pixelIndex(u,v+step)])/255;
       const shore=downstream*T.MathUtils.smoothstep(nearbyWet,.25,.90);
       bank=T.MathUtils.lerp(bank,riverY+.25,shore);
+    }
+    // Some DEM samples on the mapped dry bar lie below the river.
+    // Ease them up to a low shingle shelf, retaining the channel mask.
+    const fan=1-T.MathUtils.smoothstep(Math.hypot((x+69)/139,z/284),.72,1);
+    if(fan>0&&wet<1){
+      const shelf=riverY+1.42+.24*Math.sin(z*.12+x*.09)+.16*Math.cos(z*.24-x*.13);
+      bank=T.MathUtils.lerp(bank,Math.max(bank,shelf),fan);
     }
     const channel=T.MathUtils.lerp(bank,Math.min(bank,riverY-depth),wet);
     // Keep the tower on a low gravel bar. Taper the cut into the natural
@@ -980,9 +1134,11 @@ async function runWalkthrough(){
     return {x:east*axisEast+south*axisSouth,z:-east*axisSouth+south*axisEast};
   }
   const transmission=buildTransmission(scene,projectSite,streetGround);
-  const townContains=await buildChisapani({scene,contactMap,night:sky.material.uniforms.night,footprints:mapData.buildings,
+  addTelecomTower(scene,streetGround);
+  const town=await buildChisapani({scene,contactMap,night:sky.material.uniforms.night,footprints:mapData.buildings,
     heightAt:streetGround,
     roadNear:highways.nearest,fitFootprint:lot=>highways.fitBuildingFootprint(lot,transmission.footprints),random});
+  const townContains=(x,z)=>inMastYard(x,z)||town.contains(x,z);
   function sampleVegetationGround(x,z){
     if(irrigation.contains(x,z)||(Math.abs(z)<15&&x>xStart-55&&x<xEnd+55)) return null;
     const road=highways.nearest(x,z);
@@ -1057,6 +1213,19 @@ async function runWalkthrough(){
   }
   plantVerge([...bazarTreeLocations,...highwayTreeLocations]);
   plantVerge(highways.westVergeSites(seededVergeRandom(3847)),true);
+  // Tree groups visible between the telecom compound and the water,
+  // with a clear apron in front of the classroom verandas.
+  plantVerge([
+    [-328,-251,8],[-322,-258,9],[-333,-241,7],[-338,-273,9],
+    [-350,-248,7],[-357,-253,8],[-325,-276,10],[-335,-232,8],
+    [-334,-191,9],[-342,-178,8],[-353,-167,9],[-361,-174,7],
+    [-535,-149,8.8],[-528,-152,10],[-520,-154,9.3],[-514,-156,8.7],
+    [-507,-157,10.4],[-499,-159,9.2],[-493,-160,8.5],[-508,-168,5],
+    [-541,-192,6],[-524,-193,5.3],[-552,-173,8],[-494,-209,8],
+    [-490,-204,7.5],[-492,-197,8.8],[-487,-211,7.1],[-496,-221,8.7],
+    [-554,-186,6],[-531,-156,7.3],[-502,-164,6.8],
+    [-338,-118,8],[-333,-125,9],[-338,-135,7]
+  ],true);
   // Small pockets on either side of the west abutment, clear of the sign.
   plantVerge([
     [-329,-13,9.6],[-335,-20,7.2],[-358,-16,7.5],
@@ -1066,6 +1235,9 @@ async function runWalkthrough(){
     irrigation.contains(x,z),sky.material.uniforms.night);
   // Gravel bars and exposed river edges. Use the rendered terrain to seat
   // each stone, and a separate seed so scenery changes do not move the town.
+  const touchDevice=matchMedia('(pointer:coarse)').matches;
+  const phone=touchDevice&&matchMedia('(hover: none)').matches&&
+    (navigator.userAgentData?.mobile||Math.min(screen.width,screen.height)<=600);
   function addRiverStones(){
     const randomStone=seededVergeRandom(8543);
     const stoneShape=new T.IcosahedronGeometry(1,1);
@@ -1075,54 +1247,154 @@ async function runWalkthrough(){
       const bulge=1+.13*Math.sin(x*4+y*2)*Math.cos(z*5);
       pos.setXYZ(i,x*bulge,y*bulge,z*bulge);
     }
+    // Retain a little fracture detail but soften the triangular faces of
+    // water-worn stones without adding any more vertices.
+    const smooth=stoneShape.attributes.normal.clone();
     stoneShape.computeVertexNormals();
-    const surface=finish(material(0xffffff,{roughness:.96}),'concrete');
+    const normals=stoneShape.attributes.normal;
+    const faceNormal=new T.Vector3(),rounded=new T.Vector3();
+    for(let i=0;i<pos.count;i++){
+      faceNormal.fromBufferAttribute(normals,i).lerp(rounded.fromBufferAttribute(smooth,i),.78).normalize();
+      normals.setXYZ(i,...faceNormal);
+    }
+    // Dark mineral bases help the stones read as embedded even in shade.
+    const distantShape=new T.IcosahedronGeometry(1,0);
+    for(const shape of [stoneShape,distantShape]){
+      const points=shape.attributes.position;
+      const shades=[];
+      for(let i=0;i<points.count;i++){
+        const shade=.42+.58*T.MathUtils.smoothstep(points.getY(i),-.15,.82);
+        shades.push(shade,shade,shade);
+      }
+      shape.setAttribute('color',new T.Float32BufferAttribute(shades,3));
+    }
+    const surface=finish(material(0xffffff,{roughness:.94,vertexColors:true}),'concrete');
     const stones=new Map();
-    const transform=new T.Object3D();
-    const palette=[0x857e72,0x93938b,0xb3ab97,0x727774,0xbdb49e];
-    for(let i=0;i<7500;i++){
-      const cx=randomStone()*910-455,cz=randomStone()*1510-710;
-      const base=sampleTerrainMesh(cx,cz);
-      if(!base||base.y<waterLevel(cz)-.45||base.y>waterLevel(cz)+3.5) continue;
-      for(let j=0;j<13;j++){
-        const x=cx+(randomStone()-.5)*12,z=cz+(randomStone()-.5)*12;
-        const ground=sampleTerrainMesh(x,z);
-        if(!ground||irrigation.contains(x,z)) continue;
-        const above=ground.y-waterLevel(z);
-        if(above<-.13||above>3.4||landPixels[ground.index+1]>landPixels[ground.index]+6) continue;
-        const road=highways.nearest(x,z);
-        if(road&&road.distance<road.width+2) continue;
-        const key=Math.floor(x/240)+','+Math.floor(z/240);
-        if(!stones.has(key)) stones.set(key,[]);
-        const size=.085+.56*randomStone()**3;
-        transform.position.set(x,ground.y-.08*size,z);
-        transform.scale.set(size,size*(.38+randomStone()*.43),size*(.61+randomStone()*.51));
-        transform.rotation.set(randomStone()*.38,randomStone()*Math.PI,randomStone()*.5);
-        transform.updateMatrix();
-        stones.get(key).push({matrix:transform.matrix.clone(),color:palette[Math.floor(randomStone()*palette.length)]});
+    const transform=new T.Object3D(),tint=new T.Color();
+    const palette=[0x716e67,0x969891,0xa99e8f,0x676d72,0xbeb6a8,0x545356,0x897e74];
+    const paleStones=[0xd4caba,0xa4a2a1,0xeee7d9,0xb4aba5,0xc6b39e,0x88888a,0xe1dcd1];
+    function place(x,z,size,angle){
+      const ground=sampleTerrainMesh(x,z);
+      if(!ground) return;
+      const above=ground.y-waterLevel(z);
+      if(above<-.32*size||above>5.4||ground.rise>13||
+        (above>1.5&&landPixels[ground.index+1]>landPixels[ground.index]+6)) return;
+      if(Math.abs(x)<4.2+size&&Math.abs(z)<9.5+size) return;
+      if(x< -280&&z>12&&z<169) return; // Intake gates, stairs and landing.
+      if(irrigation.contains(x,z)||irrigation.inForebay(x,z)||townContains(x,z)) return;
+      const road=highways.nearest(x,z);
+      if(road&&road.distance<road.width+2) return;
+      const key=Math.floor(x/80)+','+Math.floor(z/80);
+      if(!stones.has(key)) stones.set(key,[]);
+      transform.position.set(x,ground.y-.09*size,z);
+      transform.scale.set(size,size*(.37+randomStone()*.4),size*(.56+randomStone()*.43));
+      transform.rotation.set((randomStone()-.5)*.6,angle,(randomStone()-.5)*.55);
+      transform.updateMatrix();
+      const onBar=Math.hypot((x-26)/145,z/206)<1;
+      const colors=onBar?paleStones:palette;
+      tint.setHex(colors[Math.floor(randomStone()*colors.length)]);
+      tint.multiplyScalar((.47+.53*T.MathUtils.smoothstep(above,0,1.25))*(.8+.35*randomStone()));
+      stones.get(key).push({matrix:transform.matrix.clone(),color:tint.getHex(),size});
+    }
+    // Long, broken lenses of sediment, with finer gravel around the edges.
+    function deposit(cx,cz,width,length,angle,coarse,count){
+      const sin=Math.sin(angle),cos=Math.cos(angle);
+      for(let j=0;j<count;j++){
+        const u=randomStone()+randomStone()-1,v=randomStone()+randomStone()-1;
+        const size=.045+coarse*(1-.55*Math.hypot(u,v))*randomStone()**2.6;
+        place(cx+u*width*cos+v*length*sin,cz+v*length*cos-u*width*sin,
+          size,angle+Math.PI/2+(randomStone()-.5)*1.8);
       }
     }
-    const tint=new T.Color();
-    const distantShape=new T.IcosahedronGeometry(1,0);
+    // Trace both sides of the main channel on the actual terrain triangles.
+    // Start in open water to avoid treating the canal as a riverbank.
+    const previousEdge=new Map();
+    for(let z=-820;z<1050;z+=.8+randomStone()*2.4){
+      const mid=-170+Math.min(0,z+370)*.42;
+      const water=waterLevel(z);
+      for(const side of [-1,1]){
+        let x=mid;
+        while(Math.abs(x-mid)<450&&meshHeight(x,z)<water) x+=side*4;
+        if(Math.abs(x-mid)>=450) continue;
+        for(const step of [2,1,.5,.25]){
+          if(meshHeight(x-side*step,z)>=water) x-=side*step;
+        }
+        const last=previousEdge.get(side);
+        previousEdge.set(side,{x,z});
+        const nearBridge=Math.abs(z)<320;
+        const rocky=side<0&&z<14&&z> -420;
+        const reach=rocky?6:12;
+        const strength=.55+.25*Math.sin(z*.064+side)+.2*Math.sin(z*.17);
+        // Interpolate between neighbouring waterline samples on bends.
+        // Skip jumps across side channels so no rocks bridge the open water.
+        if(last&&Math.abs(last.x-x)<10){
+          const length=Math.hypot(x-last.x,z-last.z);
+          const density=(rocky?11:nearBridge?6:2)*strength;
+          for(let j=0;j<length*density;j++){
+            const t=randomStone();
+            const offset=randomStone()**2*(rocky?3:2)-.1;
+            place(x+(last.x-x)*t+side*offset,z+(last.z-z)*t,
+              .065+(rocky?.69:.46)*randomStone()**2,randomStone()*Math.PI);
+          }
+        }
+        const count=(nearBridge?52:19)*strength;
+        deposit(x+side*reach*randomStone()**2,z,reach,11,.22*Math.sin(z*.05),
+          (rocky?1.25:.86)*(.55+strength*.65),count);
+      }
+    }
+    // Broader dry gravel beds on the eastern bar and scour protection at the pier.
+    for(let i=0;i<230;i++){
+      const x=randomStone()*162-84,z=randomStone()*300-150;
+      deposit(x,z,3+randomStone()*8,9+randomStone()*18,.24,.26+randomStone()*.47,48);
+    }
+    for(let i=0;i<80;i++){
+      const angle=i*2.4;
+      deposit(Math.sin(angle)*8,Math.cos(angle)*14,6,7,angle,1.16,23);
+    }
+    // Coarse stones in broken strips along the eastern waterline and
+    // smaller patches behind the pier. Keep the base layer in the texture.
+    const patchCount=phone?64:132;
+    for(let i=0;i<patchCount;i++){
+      const z=randomStone()*330-165;
+      let x=-142;
+      while(x<100&&meshHeight(x,z)<waterLevel(z)) x+=2;
+      if(x>=100) continue;
+      const inset=i%3===0?randomStone()*85:randomStone()**2*10;
+      deposit(x+inset,z,2+randomStone()*5,6+randomStone()*13,.18*Math.sin(z*.06),
+        .21+randomStone()*.46,39);
+    }
     const bars=[];
     for(const cluster of stones.values()){
+      cluster.sort((a,b)=>b.size-a.size);
       const bar=new T.InstancedMesh(stoneShape,surface,cluster.length);
-      cluster.forEach(({matrix,color},i)=>{
+      const sizes=new Float32Array(cluster.length);
+      cluster.forEach(({matrix,color,size},i)=>{
         bar.setMatrixAt(i,matrix);
         bar.setColorAt(i,tint.setHex(color));
+        sizes[i]=size;
       });
       bar.receiveShadow=true;
       bar.castShadow=true;
       bar.computeBoundingSphere();
-      bars.push(bar);
+      bars.push({bar,sizes});
       scene.add(bar);
     }
-    // Keep the full pebble silhouettes near the observer, using distance
-    // to the nearest edge of each cluster rather than its centre.
+    // Draw the largest stones first. Drop subpixel gravel progressively
+    // without rebuilding buffers or popping a whole bank in and out.
     return position=>{
-      for(const bar of bars){
-        const cutoff=bar.geometry===stoneShape?195:165;
-        bar.geometry=bar.boundingSphere.distanceToPoint(position)<cutoff?stoneShape:distantShape;
+      for(const {bar,sizes} of bars){
+        const distance=bar.boundingSphere.distanceToPoint(position);
+        const cutoff=bar.geometry===stoneShape?105:85;
+        bar.geometry=distance<cutoff?stoneShape:distantShape;
+        const minSize=Math.max(0,distance)*(phone?.0026:.0016);
+        let lo=0,hi=sizes.length;
+        while(lo<hi){
+          const mid=(lo+hi)>>1;
+          if(sizes[mid]>=minSize) lo=mid+1;
+          else hi=mid;
+        }
+        bar.count=lo;
+        bar.visible=lo>0;
       }
     };
   }
@@ -1217,6 +1489,7 @@ async function runWalkthrough(){
   const fogColor={value:scene.fog.color.clone().convertLinearToSRGB()};
   const riverReflection={value:0};
   const reflectionTarget=new T.WebGLRenderTarget(1,1,{
+    generateMipmaps:true,minFilter:T.LinearMipmapLinearFilter,
     type:renderer.extensions.has('EXT_color_buffer_float')?T.HalfFloatType:T.UnsignedByteType
   });
   const reflectionCamera=new T.PerspectiveCamera();
@@ -1295,10 +1568,13 @@ async function runWalkthrough(){
         return world+swellSlope*.48;
       }
       vec3 sampleReflection(vec2 uv,float blur){
+        // Filter at the reflection footprint, independent of local wave
+        // distortion. Derivatives of the ripples can jump between mip levels.
         vec2 x=vec2(blur,0.), y=vec2(0.,blur);
-        vec3 color=texture2D(reflectionMap,uv).rgb*.32;
-        color+=(texture2D(reflectionMap,uv+x).rgb+texture2D(reflectionMap,uv-x).rgb
-          +texture2D(reflectionMap,uv+y).rgb+texture2D(reflectionMap,uv-y).rgb)*.17;
+        float lod=max(0.,log2(max(1.,blur*float(textureSize(reflectionMap,0).y))));
+        vec3 color=textureLod(reflectionMap,uv,lod).rgb*.32;
+        color+=(textureLod(reflectionMap,uv+x,lod).rgb+textureLod(reflectionMap,uv-x,lod).rgb
+          +textureLod(reflectionMap,uv+y,lod).rgb+textureLod(reflectionMap,uv-y,lod).rgb)*.17;
         return color;
       }
       void main(){
@@ -1307,11 +1583,13 @@ async function runWalkthrough(){
         vec2 uv=tilePosition/vec2(1024.,1280.);
         if(any(lessThan(uv,vec2(0.)))||any(greaterThan(uv,vec2(1.)))) discard;
         vec2 channel=texture2D(channelMask,vec2(uv.x,1.-uv.y)).rg;
-        bool intake=inIntake(p);
+        bool intake=inIntake(p)||inForebay(p);
         // Give the water a small overlap beneath the downstream bank mesh
         // so the reprojection cannot expose a bright seam at the shoreline.
         float shoreCutoff=mix(.54,.36,smoothstep(250.,610.,p.y));
-        if(channel.r<shoreCutoff&&!intake) discard;
+        // Let the water tuck under the gravel shelf between DEM samples.
+        bool gravelShelf=length((p-vec2(-69.,0.))/vec2(139.,284.))<.79;
+        if(channel.r<shoreCutoff&&!intake&&!gravelShelf) discard;
         if(intake) channel.g=max(channel.g,.69);
 
         float footprint=max(length(dFdx(p)),length(dFdy(p)));
@@ -1631,7 +1909,6 @@ async function runWalkthrough(){
   ];
   const keys=new Set();
   const movementKeys=['KeyW','KeyA','KeyS','KeyD','ArrowUp','ArrowDown','ArrowLeft','ArrowRight','ShiftLeft','ShiftRight'];
-  const touchDevice=matchMedia('(pointer:coarse)').matches;
   const directionDial=createTouchDial($('#direction-dial'));
   const mobileOptions=$('#mobile-options');
   function showMobileOptions(open){
@@ -1677,8 +1954,9 @@ async function runWalkthrough(){
   }
   function walkingHeight(x,z,eyeY=Infinity){
     if(onDeck(x,z,eyeY)) return deckSurface(x,z);
-    const apron=irrigation.stairHeight(x,z)??highways.junctionHeight(x,z);
+    const apron=town.entryHeight(x,z)??irrigation.stairHeight(x,z)??highways.junctionHeight(x,z);
     if(apron!==null) return apron;
+    if(irrigation.inForebay(x,z)) return waterLevel(z)-1.34;
     const road=highways.nearest(x,z);
     if(road&&road.distance<=road.width) return road.surfaceY??(road.y-.015*road.distance);
     const ground=highways.fillHeight(x,z,meshHeight(x,z));
@@ -1765,7 +2043,8 @@ async function runWalkthrough(){
     intro.hidden=active;
     route.hidden=next!=='walk';
     flightPanel.hidden=!flying;
-    $('#mode-actions').hidden=controlText.hidden=$('#reticle').hidden=!active;
+    $('#mode-actions').hidden=controlText.hidden=!active;
+    $('#reticle').hidden=!active||driving;
     $('#touch').hidden=!active||!touchDevice;
     $('#touch-flight').hidden=!flying||!touchDevice;
     toggleFlight.textContent=boating?'Back to walk':flying?'Land here':'Fly';
@@ -1895,6 +2174,7 @@ async function runWalkthrough(){
   canvas.tabIndex=-1;
   canvas.addEventListener('pointerdown',event=>{
     if(mode==='intro'||event.button!==0||drag) return;
+    if(touchDevice&&mobileOptions.getAttribute('aria-expanded')==='true') showMobileOptions(false);
     canvas.setPointerCapture(event.pointerId);
     drag={id:event.pointerId,x:event.clientX,y:event.clientY};
   });
@@ -1908,9 +2188,16 @@ async function runWalkthrough(){
     drag.y=event.clientY;
   });
   canvas.addEventListener('lostpointercapture',()=>{drag=null;});
+  // Android can open a long-press menu even when text selection is disabled.
+  if(touchDevice){
+    document.addEventListener('contextmenu',event=>{
+      if(event.target.closest('button,#touch')) event.preventDefault();
+    });
+  }
   document.querySelectorAll('[data-key]').forEach(button=>{
     const key=button.dataset.key;
     button.addEventListener('pointerdown',event=>{
+      event.preventDefault();
       button.setPointerCapture(event.pointerId);
       keys.add(key);
     });
@@ -1936,7 +2223,16 @@ async function runWalkthrough(){
     }
   });
   window.addEventListener('keyup',event=>keys.delete(event.code));
-  window.addEventListener('blur',()=>{keys.clear();drag=null;});
+  function releaseControls(){
+    keys.clear();
+    drag=null;
+    directionDial.reset();
+  }
+  window.addEventListener('blur',releaseControls);
+  document.addEventListener('visibilitychange',()=>{
+    if(document.hidden) releaseControls();
+  });
+  if(touchDevice) matchMedia('(orientation: landscape)').addEventListener('change',releaseControls);
   function resize(){
     camera.aspect=innerWidth/innerHeight;
     camera.fov=innerWidth<620?72:61;
@@ -1949,8 +2245,6 @@ async function runWalkthrough(){
       Math.max(1,Math.round(innerHeight*reflectionScale))
     );
   }
-  const phone=touchDevice&&matchMedia('(hover: none)').matches&&
-    (navigator.userAgentData?.mobile||Math.min(screen.width,screen.height)<=600);
   const mobileQuality=phone?monitorMobileQuality(settings=>{
     renderer.setPixelRatio(Math.min(devicePixelRatio,settings.pixelRatio));
     sun.shadow.mapSize.set(settings.shadowSize,settings.shadowSize);
@@ -1979,6 +2273,7 @@ async function runWalkthrough(){
   function showValue(element,value){
     if(element.textContent!==value) element.textContent=value;
   }
+  const filterFlight=flightFilter(renderer);
   function render(now){
     const frameTime=now-last;
     if(mobileQuality&&!document.hidden) mobileQuality.sample(now,frameTime);
@@ -1997,7 +2292,7 @@ async function runWalkthrough(){
     }else if(mode==='drive'){
       const throttle=directionDial.active?-directionDial.y:held('KeyW','ArrowUp')-held('KeyS','ArrowDown');
       const steering=directionDial.active?directionDial.x:held('KeyD','ArrowRight')-held('KeyA','ArrowLeft');
-      drivingSpeed=drive.update(dt,throttle,steering,held('Space'),camera,yaw,pitch);
+      drivingSpeed=drive.update(dt,throttle,steering,held('Space'),camera,yaw,pitch,sky.material.uniforms.night.value,motion.matches);
       showValue(driveSpeed,Math.round(drivingSpeed)+' km/h');
     }else if(mode!=='intro'){
       const forward=directionDial.active?-directionDial.y:held('KeyW','ArrowUp')-held('KeyS','ArrowDown');
@@ -2046,17 +2341,32 @@ async function runWalkthrough(){
     }
     // Keep useful depth-buffer precision across the full terrain in flight.
     // At foot or boat level a close plane still allows near-interior views.
-    let near=mode==='walk'?.35:mode==='intro'?1.15:.1;
+    // The boat eye sits above the tubes. Reserve depth precision for the
+    // far bank while leaving the closer driving cockpit in view.
+    let near=mode==='walk'?.35:mode==='boat'?.45:mode==='intro'?1.15:.22;
     if(mode==='fly'){
       const altitude=camera.position.y-meshHeight(camera.position.x,camera.position.z);
       near=T.MathUtils.lerp(1.15,7,T.MathUtils.smoothstep(altitude,18,160));
+      // At roof height the ground can be over 140 m below the camera,
+      // even when the nearest handrail is within arm's reach.
+      const {x,y,z}=camera.position;
+      const headDistance=Math.hypot(Math.max(0,Math.abs(x)-3.3),
+        Math.max(0,deck+86-y,y-deck-123),Math.max(0,Math.abs(Math.abs(z)-trussOffset)-2));
+      // The fan projects well beyond the tower. Keep nearby stays in
+      // front of the clipping plane while circling either anchorage.
+      const fanDistance=Math.hypot(Math.max(0,Math.abs(x)-32),
+        Math.max(0,deck+73-y,y-deck-120),Math.max(0,Math.abs(z)-13));
+      near=Math.min(near,.25+headDistance*.49,.45+fanDistance*.42);
     }
-    if(Math.abs(near-camera.near)>.05){
+    if(near!==camera.near){
       camera.near=near;
       camera.updateProjectionMatrix();
     }
-    const width=mode==='drive'?78:mode==='walk'?52:mode==='boat'?115:
-      mode==='fly'&&camera.position.y<230?195:310;
+    // Resizing the shadow frustum in flight shifts every sample at once.
+    // Keep its texel grid fixed, fading ground shadows at high altitude.
+    const width=mode==='drive'?78:mode==='walk'?52:mode==='boat'?115:mode==='fly'?195:310;
+    sun.shadow.intensity=mode==='fly'?1-T.MathUtils.smoothstep(
+      camera.position.y-meshHeight(camera.position.x,camera.position.z),155,395):1;
     if(width!==shadowWidth){
       Object.assign(sun.shadow.camera,{left:-width,right:width,top:width,bottom:-width});
       sun.shadow.camera.updateProjectionMatrix();
@@ -2079,7 +2389,7 @@ async function runWalkthrough(){
     sun.target.position.copy(shadowCenter);
     sun.position.copy(shadowCenter).addScaledVector(sunDirection,260);
     vehicleSounds.length=0;
-    river.material.uniforms.boatWakeCount.value=activity.update(elapsed,camera,vehicleSounds);
+    river.material.uniforms.boatWakeCount.value=activity.update(elapsed,camera,vehicleSounds,mode==='drive'?drive.rear:null);
     audio.update(mode,boatSpeed,craft===boats.motorboat,vehicleSounds,camera,drivingSpeed/3.6);
     updateVegetation(camera.position);
     updateStones(camera.position);
@@ -2089,7 +2399,9 @@ async function runWalkthrough(){
     renderReflection();
     sky.position.copy(camera.position);
     sky.updateMatrixWorld();
+    if(mode==='drive') drive.renderMirrors(renderer,skyTime,phone);
     renderer.render(scene,camera);
+    if((mode==='fly'||mode==='boat')&&!phone) filterFlight();
   }
   scene.matrixWorldAutoUpdate=false;
   render(last);

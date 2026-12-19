@@ -1,5 +1,5 @@
 import * as T from 'three';
-import {addCloudShadows} from './landscape.js?v=valley-detail';
+import {addCloudShadows} from './landscape.js?v=stable-flight';
 
 const cellSize=120;
 const detailDistance=200;
@@ -129,7 +129,7 @@ function makeTemplate(kind,detailed){
 export function addVegetation({scene,atFooting,sampleGround,random,skyUniforms,plantings,regionalTrees,nearVerge}){
   const surface=new T.MeshStandardMaterial({vertexColors:true,roughness:.93});
   const foliage=new T.MeshStandardMaterial({vertexColors:true,roughness:.93,
-    side:T.DoubleSide,map:leafSpray(),alphaTest:.36});
+    side:T.DoubleSide,map:leafSpray(),alphaTest:.28,alphaToCoverage:true});
   addCloudShadows(surface,skyUniforms);
   addCloudShadows(foliage,skyUniforms);
   const templates=Array.from({length:4},(_,kind)=>[makeTemplate(kind,false),makeTemplate(kind,true)]);
@@ -142,7 +142,7 @@ export function addVegetation({scene,atFooting,sampleGround,random,skyUniforms,p
     const key=(regional?'regional:':'')+tileX+','+tileZ;
     if(!tiles.has(key)){
       tiles.set(key,{x:(tileX+.5)*span,z:(tileZ+.5)*span,
-        plants:regional?[[]]:templates.map(()=>[]),meshes:[],heightSum:0,count:0,near:false,regional});
+        plants:regional?[[]]:templates.map(()=>[]),meshes:[],heightSum:0,count:0,regional});
     }
     const tile=tiles.get(key);
     tile.heightSum+=y+height*.5;
@@ -175,7 +175,9 @@ export function addVegetation({scene,atFooting,sampleGround,random,skyUniforms,p
       const meshes=levels.map((template,index)=>{
         const mesh=new T.InstancedMesh(template,index?foliage:surface,plants.length);
         for(let i=0;i<plants.length;i++){
-          const plant=plants[i];
+          // Reverse one list so complementary instance counts draw each
+          // tree once as detail advances gradually through a group.
+          const plant=plants[index?i:plants.length-1-i];
           dummy.position.set(plant.x,plant.y,plant.z);
           dummy.rotation.y=plant.angle;
           dummy.scale.set(plant.height*plant.width,plant.height,plant.height*plant.width);
@@ -193,21 +195,31 @@ export function addVegetation({scene,atFooting,sampleGround,random,skyUniforms,p
         scene.add(mesh);
         return mesh;
       });
-      tile.meshes.push(meshes);
+      tile.meshes.push({levels:meshes,total:plants.length});
     });
     tile.y=tile.heightSum/tile.count;
+    tile.phase=0;
+    // Offset sparse groups so single-tree tiles do not all switch together.
+    tile.shift=18*Math.sin(tile.x*.31+tile.z*.57);
     tile.plants=null;
   }
   return cameraPosition=>{
     const {x,y,z}=cameraPosition;
     for(const tile of tiles.values()){
-      const threshold=(tile.regional?280:detailDistance)+(tile.near?55:0);
-      const nearby=(x-tile.x)**2+(z-tile.z)**2+(y-tile.y)**2<threshold*threshold;
-      if(nearby===tile.near) continue;
-      tile.near=nearby;
-      for(const [far,near] of tile.meshes){
-        far.visible=!nearby;
-        near.visible=nearby;
+      const distanceSq=(x-tile.x)**2+(z-tile.z)**2+(y-tile.y)**2;
+      const middle=(tile.regional?305:detailDistance+25)+tile.shift;
+      const band=tile.regional?135:70;
+      if(tile.phase===0&&distanceSq>(middle+band)**2) continue;
+      // A small dead band prevents oscillation when hovering at a boundary.
+      const target=1-T.MathUtils.smoothstep(Math.sqrt(distanceSq),middle-band,middle+band);
+      const phase=target===0||target===1?target:T.MathUtils.clamp(tile.phase,target-.035,target+.035);
+      if(phase===tile.phase) continue;
+      tile.phase=phase;
+      for(const {levels:[far,near],total} of tile.meshes){
+        near.count=Math.round(total*phase);
+        far.count=total-near.count;
+        near.visible=near.count>0;
+        far.visible=far.count>0;
       }
     }
   };

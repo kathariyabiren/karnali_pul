@@ -8,6 +8,9 @@ from pathlib import Path
 
 class PreviewHandler(SimpleHTTPRequestHandler):
     def send_head(self):
+        # Mirror Cloudflare Pages' extensionless comparison URL.
+        if self.path.split("?", 1)[0] == "/compare":
+            self.path = "/compare.html"
         # Discard timestamps left by older runs of python -m http.server.
         del self.headers["If-Modified-Since"]
         return super().send_head()

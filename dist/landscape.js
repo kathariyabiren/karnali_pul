@@ -151,11 +151,51 @@ export function createSkyMaterial(sun){
   });
 }
 
+// Bake rounded gravel once. Alpha stores relief, so the same mip levels
+// soften both the stone outlines and the normals on distant banks.
+function pebbleField(){
+  const n=512,data=new Uint8Array(n*n*4);
+  const colors=[[218,211,199],[151,145,138],[203,200,195],[123,130,134],
+    [174,155,140],[222,217,202],[91,91,94],[188,180,168]];
+  let seed=317;
+  const random=()=>((seed=(Math.imul(seed,1664525)+1013904223)>>>0)/4294967296);
+  for(let i=0;i<data.length;i+=4){
+    const sand=95+random()*44;
+    data[i]=sand;data[i+1]=sand*.93;data[i+2]=sand*.86;
+  }
+  for(let i=0;i<9400;i++){
+    const x=random()*n,z=random()*n,r=1.4+random()**2*8,b=r*(.48+.49*random());
+    const angle=random()*Math.PI,c=Math.cos(angle),s=Math.sin(angle);
+    const color=colors[Math.floor(random()*colors.length)];
+    for(let j=Math.floor(z-r);j<=z+r;j++) for(let k=Math.floor(x-r);k<=x+r;k++){
+      const u=((k-x)*c+(j-z)*s)/r,v=((j-z)*c-(k-x)*s)/b;
+      const dome=1-u*u-v*v;
+      if(dome<=0) continue;
+      const offset=((j&511)*n+(k&511))*4;
+      const height=Math.sqrt(dome)*r*26;
+      if(height<data[offset+3]) continue;
+      const shade=.48+.52*Math.sqrt(dome);
+      for(let channel=0;channel<3;channel++) data[offset+channel]=color[channel]*shade;
+      data[offset+3]=height;
+    }
+  }
+  const map=new T.DataTexture(data,n,n);
+  map.wrapS=map.wrapT=T.RepeatWrapping;
+  map.generateMipmaps=true;
+  map.minFilter=T.LinearMipmapLinearFilter;
+  map.magFilter=T.LinearFilter;
+  map.anisotropy=4;
+  map.needsUpdate=true;
+  return map;
+}
+
 export function addTerrainDetail(surface,riverMask,contactMap){
+  const pebbles=pebbleField();
   // The satellite image provides land cover. These metre-scale layers
   // restore local contrast below the resolution of the original mosaic.
   surface.onBeforeCompile=shader=>{
     shader.uniforms.riverTerrainMask={value:riverMask};
+    shader.uniforms.pebbleMap={value:pebbles};
     shader.uniforms.landField={value:detailField};
     shader.uniforms.townShade={value:contactMap};
     shader.vertexShader=`
@@ -171,7 +211,7 @@ export function addTerrainDetail(surface,riverMask,contactMap){
     shader.fragmentShader=`
       varying vec3 detailPosition;
       varying float terrainSlope;
-      uniform sampler2D riverTerrainMask,landField,townShade;
+      uniform sampler2D riverTerrainMask,landField,townShade,pebbleMap;
       ${noiseSource}
 
       float crownRelief(vec2 p){
@@ -211,7 +251,8 @@ export function addTerrainDetail(surface,riverMask,contactMap){
           riverSurface.b*=smoothstep(250.,610.,land.y);
         }
       #endif
-      float fineFade=1.-smoothstep(.65,3.8,footprint);
+      float fineFade=1.-smoothstep(.25,1.15,footprint);
+      float grainFade=1.-smoothstep(.10,.43,footprint);
       float crownFade=1.-smoothstep(2.2,11.,footprint);
       float colorScale=max(max(diffuseColor.r,diffuseColor.g),.035);
       float green=(diffuseColor.g-diffuseColor.r)/colorScale;
@@ -250,10 +291,11 @@ export function addTerrainDetail(surface,riverMask,contactMap){
         detailPosition.y*.24+land.x*.045-land.y*.027+faults*2.2);
       float layers=valueNoise(bedding);
       float ledges=smoothstep(.30,.71,layers*.72+valueNoise(bedding*vec2(1.46,2.2)+8.4)*.28);
+      ledges=mix(.5,ledges,1.-smoothstep(.32,1.4,max(fwidth(bedding.x),fwidth(bedding.y))));
       float joints=1.-abs(2.*valueNoise(vec2(bedding.x*.73+bedding.y*.34,bedding.y*.69)-9.)-1.);
       float crag=smoothstep(.31,.72,brokenRock*.70+joints*.30)*hillside;
       float chips=valueNoise(rotateNoise(land)*.47+detailPosition.y*.13);
-      float grain=valueNoise(land*1.13);
+      float grain=mix(.5,valueNoise(land*1.13),fineFade);
       float scree=smoothstep(.31,.77,chips)*smoothstep(.20,.72,grain);
       float loose=(1.-steepness)*smoothstep(.3,.72,brokenRock)*hillside;
       float bareLight=.83+.22*landVariation+(chips-.5)*.16*crownFade
@@ -289,12 +331,32 @@ export function addTerrainDetail(surface,riverMask,contactMap){
       diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.28,.26,.217)*(1.+soilDetail.r),shore*.38);
       diffuseColor.rgb*=1.-.38*wetSand*shore;
       surfaceHeight+=shore*(soilDetail.g*.043+soilDetail.b*.009);
+      // Pale gravel fan around the pier, fading into the higher wooded bank.
+      float barEdge=length((land-vec2(26.,4.))/vec2(188.,284.));
+      float barMask=(1.-smoothstep(.74,1.05,barEdge+.09*(landVariation-.6)))
+        *(1.-smoothstep(5.6,11.,aboveWater))*(1.-cover)*(1.-smoothstep(.08,.24,terrainSlope));
+      if(barMask>.001){
+        float streak=valueNoise(land*vec2(.11,.034)+ridgeDetail.xy*.42);
+        vec4 coarse=texture2D(pebbleMap,land/14.6);
+        vec4 small=texture2D(pebbleMap,brokenSlope/5.3);
+        vec4 cobbles=mix(small,coarse,smoothstep(.14,.88,streak));
+        float lightness=.69+.37*streak+.46*(chips-.5)+.27*soilDetail.r;
+        vec3 bed=cobbles.rgb*vec3(.99,.98,.99)*lightness;
+        bed*=mix(.43,1.,smoothstep(.08,1.12,aboveWater+.32*soilDetail.r));
+        diffuseColor.rgb=mix(diffuseColor.rgb,bed,barMask*(.83+.15*streak));
+        surfaceHeight+=barMask*(cobbles.a-.35)*.084*fineFade;
+      }
       vec2 townUV=(land+vec2(944.,440.))/640.;
-      float shadeMask=texture2D(townShade,vec2(townUV.x,1.-townUV.y)).r;
+      vec2 campusUV=vec2(townUV.x,1.-townUV.y);
+      vec3 contact=texture2D(townShade,campusUV).rgb;
+      float shadeMask=contact.r;
+      float courtyard=clamp(contact.r-contact.g,0.,1.);
+      vec3 earth=vec3(.465,.362,.245)*(.82+.23*landVariation+.39*soilDetail.g+.25*(chips-.5));
+      diffuseColor.rgb=mix(diffuseColor.rgb,earth,courtyard*.83);
       vec2 townEdge=min(townUV,1.-townUV);
       diffuseColor.rgb*=mix(1.,shadeMask,smoothstep(0.,.018,min(townEdge.x,townEdge.y)));
       if(riverSurface.b>.01){
-        float aggregate=valueNoise(land*2.7);
+        float aggregate=mix(.5,valueNoise(land*2.7),grainFade);
         float bars=valueNoise(land*vec2(.082,.037));
         float gravelDetail=.86+bars*.23+(aggregate-.5)*fineFade*.24;
         vec3 gravelColor=mix(diffuseColor.rgb,vec3(.44,.40,.32),.31)*gravelDetail;

@@ -1,3 +1,4 @@
+import {cableMesh} from './antialias.js';
 import * as T from 'three';
 
 // Bake the street profiles once in plan view. Every road triangle and apron
@@ -155,7 +156,6 @@ export function addStreetLights({scene,paths,west,westEnd,pose,nearest,ground,oc
   };
   const lights=new T.InstancedMesh(new T.BoxGeometry(.23,.06,.23),lamp,bulbs.length);
   bulbs.forEach(({point},i)=>lights.setMatrixAt(i,new T.Matrix4().makeTranslation(point)));
-  const cables=new T.LineSegments(new T.BufferGeometry().setFromPoints(wires),
-    new T.LineBasicMaterial({color:0x323532,transparent:true,opacity:.51,depthWrite:false}));
+  const cables=cableMesh(wires,0x323532);
   scene.add(poles,lights,cables);
 }

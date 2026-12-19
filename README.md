@@ -107,3 +107,21 @@ Choose **Fly → 132 kV crossing** for a view from the Bazar bank looking across
 The 32 supports in `dist/map/karnali-132kv.js` follow [OpenStreetMap way 409621334](https://www.openstreetmap.org/way/409621334) in order, clipped to the terrain mosaic. Coordinates and node identifiers © OpenStreetMap contributors, [ODbL](https://www.openstreetmap.org/copyright). The scene projects the coordinates onto the same rotated Web Mercator grid as the terrain. The span between [the west support](https://www.openstreetmap.org/node/4115172950) and [the east support](https://www.openstreetmap.org/node/4115172940) measures approximately 495 m in the model. [NEA’s transmission inventory, entry 29](https://nea.org.np/uploads/shares/publication/77022320.pdf#page=172) lists Kohalpur–Bhurigaun–Lumki as a double-circuit 132 kV line with BEAR conductors.
 
 The six phase conductors follow the map tags. [NEA’s Kabeli Corridor study, Figure 2.5](https://documents1.worldbank.org/curated/en/166041468291683622/pdf/E26500v100P11289301public10BOX358277B.pdf#page=31) supplied the three-tier lattice reference. The [132 kV reference tower height](https://nea.org.np/admin/assets/uploads/supportive_docs/43579904.pdf#page=54) and [phase spacing example](https://tkjvc.com.np/wp-content/uploads/2022/11/Feasibility_Study_Report.pdf#page=198) come from other projects. No site-specific as-built tower schedule was verified. The 32 m standard and 36 m crossing heights, footing widths, bracing, insulators, shield wire, sag and marker positions are visual estimates. The building fitting pass reserves space for tower bases. These game coordinates and clearances are unsuitable for engineering use.
+
+## Public pages and search
+
+The game stays at the site root. Open **About the Karnali Bridge** for the bridge, Chisapani, river, gallery and Nepali pages. The guides work without JavaScript or WebGL. The Nepali introduction links to the English game.
+
+Edit the articles in `guides/` and shared titles, descriptions, image selection and navigation in `build_site.py`. Keep the search markers in `dist/index.html` and `dist/compare.html`. Regenerate before publishing with Python 3.9 or newer.
+
+```sh
+python3 build_site.py
+python3 build_site.py --check
+python3 serve.py
+```
+
+The build writes all pages, canonical URLs, social metadata, structured data, robots.txt and sitemap.xml into `dist/`. Register a new guide in `PAGES`, add its Nepali navigation label and its matching HTML fragment. Keep generated files in version control for direct uploads. Use the included preview server for the extensionless `/compare` route.
+
+For a Git-connected Cloudflare Pages project use `python3 build_site.py` as the build command and `dist` as the output directory. For a direct upload, publish the contents of the regenerated `dist/`. The production origin is set by `BASE`. Change it only when moving the public site, and redirect the old origin to the new one.
+
+After publishing, check `/preview.jpg`, `/compare`, `/ne/` and `/sitemap.xml`. Submit the sitemap in Google Search Console for the canonical origin. Inspect the homepage and new URLs and track impressions and queries over time.

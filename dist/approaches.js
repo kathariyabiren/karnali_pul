@@ -1,7 +1,7 @@
 import * as T from 'three';
 import {streetWear,addStreetLights} from './bazar-streets.js?v=last-house';
 import {addGroundTiles} from './ground-tiles.js';
-import {noiseSource} from './landscape.js?v=valley-detail';
+import {noiseSource} from './landscape.js?v=stable-flight';
 
 const cell=48;
 const clamp=T.MathUtils.clamp;
@@ -60,7 +60,8 @@ export function addPavementDetail(surface,gravel=false,marketShoulder=false,lane
       vec3 profile=lane.rgb*insideTown;
       float pool=(1.-lane.a)*streetNight*insideTown;
       if(profile.r>.01){
-        float grit=valueNoise(rotateNoise(asphalt)*15.+coarse*3.)-.5;
+        float grit=(valueNoise(rotateNoise(asphalt)*15.+coarse*3.)-.5)
+          *(1.-smoothstep(.025,.085,max(length(dFdx(asphalt)),length(dFdy(asphalt)))));
         float brokenEdge=profile.r+(irregular-.5)*.42+grit*.24;
         float dust=(1.-smoothstep(.34,1.,brokenEdge))*smoothstep(.02,.31,profile.r);
         float dirt=profile.b*(.66+.18*wear);
@@ -255,6 +256,12 @@ export async function buildApproaches({data,network,scene,start,end,grade,deckSu
   };
   const sideStreets=data.streets.map(road=>local({...road,name:road.name??'Chisapani Bazar'}));
   const extendedRoads=network.roads.map(local);
+  // Ease out the crossfall before meeting the flat concrete landing.
+  const access=extendedRoads.find(path=>path[0].area==='Irrigation staircase access');
+  if(access){
+    const endDistance=access.at(-1).distance;
+    for(const row of access) row.crown=.015*T.MathUtils.smoothstep(endDistance-row.distance,0,6);
+  }
   const paths=[west,east,...sideStreets,...extendedRoads];
   // A separate, coarser index fits the surrounding terrain without
   // enlarging the search used for walking and traffic poses.
@@ -665,6 +672,47 @@ export async function buildApproaches({data,network,scene,start,end,grade,deckSu
     ctx.fillText(nepali,384,112,690);
     ctx.font='700 67px system-ui, sans-serif';
     ctx.fillText(english,384,204,690);
+    return boardFinish(board);
+  }
+  function westBridgeBoard(){
+    const board=document.createElement('canvas');
+    board.width=1536;
+    board.height=1024;
+    const ctx=board.getContext('2d');
+    ctx.fillStyle='#693b32';
+    ctx.fillRect(0,0,1536,1024);
+    ctx.fillStyle='#dedbd5';
+    ctx.fillRect(34,32,1468,960);
+    // Paint the fixings on the panel to avoid overlapping surfaces.
+    function fixing(x,y){
+      for(const [dy,color] of [[3,'#756962'],[0,'#c0bcb4'],[-2,'#eeeae4']]){
+        ctx.fillStyle=color;
+        ctx.beginPath();
+        ctx.arc(x,y+dy,dy===-2?4:7,0,Math.PI*2);
+        ctx.fill();
+      }
+    }
+    for(const y of [91,512,936]) for(let i=0;i<=15;i++) fixing(60+i*94.4,y);
+    for(const x of [60,1476]) for(const y of [196,301,406,618,723,828]) fixing(x,y);
+    ctx.fillStyle='#1d1b22';
+    ctx.textAlign='center';
+    const line=(text,y,size,width,font='"Noto Sans Devanagari"')=>{
+      ctx.font='700 '+size+'px '+font;
+      ctx.save();
+      ctx.translate(768,y);
+      ctx.scale(width/ctx.measureText(text).width,1);
+      ctx.fillText(text,0,0);
+      ctx.restore();
+    };
+    line(bridgeLabel,245,184,1080);
+    line('लम्बाई : ५०० मि.',365,107,820);
+    line('किसिम केबुल स्टेड ब्रिज',476,105,1140);
+    line('KARNALI BRIDGE',690,172,1260,'Arial, sans-serif');
+    line('Length : 500 m.',792,106,850,'Arial, sans-serif');
+    line('Type : Cable Stayed Bridge',906,105,1280,'Arial, sans-serif');
+    return boardFinish(board);
+  }
+  function boardFinish(board){
     const lettering=new T.CanvasTexture(board);
     lettering.colorSpace=T.SRGBColorSpace;
     lettering.anisotropy=8;
@@ -672,7 +720,7 @@ export async function buildApproaches({data,network,scene,start,end,grade,deckSu
   }
   const postMaterial=new T.MeshStandardMaterial({color:0x888b79,roughness:.9});
   const boardBody=new T.BoxGeometry(3.2,1.07,.11);
-  function addBoard(path,distance,faceMaterial,label){
+  function addBoard(path,distance,faceMaterial,label,height=1.07){
     const point=path.find(p=>p.distance>=distance);
     const sign=new T.Group();
     sign.name=label;
@@ -680,6 +728,7 @@ export async function buildApproaches({data,network,scene,start,end,grade,deckSu
     const panel=new T.Mesh(boardBody,[
       postMaterial,postMaterial,postMaterial,postMaterial,faceMaterial,faceMaterial
     ]);
+    panel.scale.y=height/1.07;
     panel.position.y=2.35;
     sign.add(panel);
     const x=point.x+point.nx*5.7,z=point.z+point.nz*5.7;
@@ -696,8 +745,8 @@ export async function buildApproaches({data,network,scene,start,end,grade,deckSu
     scene.add(sign);
   }
   addBoard(west,105,signMaterial(bazarLabel,'Chisapani Bazar'),'Chisapani Bazar sign');
-  const bridgeSign=signMaterial(bridgeLabel,'Karanali Bridge');
-  addBoard(west,12,bridgeSign,'West bridge sign');
+  const bridgeSign=signMaterial(bridgeLabel,'Karnali Bridge');
+  addBoard(west,12,westBridgeBoard(),'West bridge sign',3.2/1.5);
   addBoard(east,12,bridgeSign,'East bridge sign');
 
   // Use the actual pavement outlines to keep banks from covering streets

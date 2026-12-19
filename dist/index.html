@@ -4,34 +4,67 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 
-<title>Karnali Bridge Walk – Interactive 3D Tour of Chisapani, Nepal</title>
 <meta name="google-site-verification" content="KFnI43_1aegTQV6_kUSpxfe_DAZgGfqZhOqLJiYtiqQ" />
-<meta name="description" content="Explore Nepal's Karnali Bridge in Chisapani in 3D. Walk, drive, fly or take a boat ride across the Karnali River at sunrise, afternoon, sunset or night.">
+<!-- search -->
+<title>Karnali Bridge (Karnali Pul) – Chisapani, Nepal | 3D Virtual Tour</title>
+<meta name="description" content="Explore Karnali Bridge (कर्णाली पुल), Chisapani Bazar and the Karnali River in Nepal. Walk, drive, fly or ride a boat in this free interactive 3D tour.">
+<meta name="robots" content="max-image-preview:large">
 <link rel="canonical" href="https://karnali-bridge.pages.dev/">
-
+<link rel="alternate" hreflang="en" href="https://karnali-bridge.pages.dev/">
+<link rel="alternate" hreflang="ne" href="https://karnali-bridge.pages.dev/ne/">
+<link rel="alternate" hreflang="x-default" href="https://karnali-bridge.pages.dev/">
 <meta property="og:type" content="website">
-<meta property="og:title" content="Karnali Bridge Walk – Interactive 3D Tour">
-<meta property="og:description" content="Walk, drive, fly or boat across Nepal's Karnali Bridge in Chisapani.">
+<meta property="og:site_name" content="Karnali Bridge Walk">
+<meta property="og:title" content="Karnali Bridge (Karnali Pul) – Chisapani, Nepal | 3D Virtual Tour">
+<meta property="og:description" content="Explore Karnali Bridge (कर्णाली पुल), Chisapani Bazar and the Karnali River in Nepal. Walk, drive, fly or ride a boat in this free interactive 3D tour.">
 <meta property="og:url" content="https://karnali-bridge.pages.dev/">
+<meta property="og:locale" content="en_NP">
 <meta property="og:image" content="https://karnali-bridge.pages.dev/preview.jpg">
+<meta property="og:image:width" content="1600">
+<meta property="og:image:height" content="900">
+<meta property="og:image:alt" content="Karnali Bridge between the market and the eastern gravel bar, looking upstream">
 <meta name="twitter:card" content="summary_large_image">
-
 <script type="application/ld+json">
 {
   "@context": "https://schema.org",
   "@type": "WebApplication",
   "name": "Karnali Bridge Walk",
   "url": "https://karnali-bridge.pages.dev/",
-  "description": "Interactive 3D tour of the Karnali Bridge in Chisapani, Nepal. Walk, drive, fly or boat across the Karnali River.",
+  "description": "Explore Karnali Bridge (कर्णाली पुल), Chisapani Bazar and the Karnali River in Nepal. Walk, drive, fly or ride a boat in this free interactive 3D tour.",
+  "image": "https://karnali-bridge.pages.dev/preview.jpg",
+  "inLanguage": "en",
   "applicationCategory": "GameApplication",
   "operatingSystem": "Any",
-  "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" }
+  "browserRequirements": "JavaScript and WebGL 2",
+  "offers": {
+    "@type": "Offer",
+    "price": "0",
+    "priceCurrency": "USD"
+  },
+  "about": {
+    "@type": "Bridge",
+    "name": "Karnali Bridge",
+    "alternateName": [
+      "Karnali Pul",
+      "कर्णाली पुल"
+    ]
+  }
 }
 </script>
-
-<link rel="stylesheet" href="./style.css?v=translucent-mobile-dial">
+<!-- /search -->
+<script type="importmap">{"imports":{"three":"./vendor/three.module.js"}}</script>
+<link rel="modulepreload" href="./vendor/three.module.js">
+<link rel="modulepreload" href="./walk.js?v=school-yard">
+<link rel="stylesheet" href="./style.css?v=phone-layout">
 <style>
   .about { margin-top: 18px; max-width: 520px; font-size: 14px; line-height: 1.5; }
+  .about :lang(ne) { font-family: "Noto Sans Devanagari", sans-serif; }
+  .about a { color: var(--lime); }
+  .about nav { display: flex; gap: 6px 14px; flex-wrap: wrap; margin: 12px 0; }
+  @media (pointer: fine) {
+    #intro:has(.about[open]) { max-height: 68dvh; overflow-y: auto; }
+  }
+  .about[open] { background: #102d30ee; padding: 12px; }
   .about summary { cursor: pointer; opacity: .85; }
   .about h2 { font-size: 16px; margin: 12px 0 4px; }
   .about p { margin: 0 0 8px; opacity: .9; }
@@ -51,7 +84,7 @@
 </header>
 <main id="intro">
   <p class="eyebrow">A WALK ACROSS THE KARNALI RIVER</p>
-  <h1>Karnali<br>Bridge</h1>
+  <h1>Karnali <br>Bridge</h1>
   <p class="description">Explore the bridge on foot, by car, from the air, or by boat on the Karnali River.</p>
   <div class="intro-actions">
     <button id="start" type="button" disabled>Loading the bridge…</button>
@@ -66,12 +99,19 @@
       <option value="none">None</option>
     </select>
   </label>
-  <a class="drawing-link" href="./compare.html">Compare with the drawings</a>
+  <a class="drawing-link" href="/compare">Compare with the drawings</a>
 
   <details class="about">
     <summary>About the Karnali Bridge</summary>
+    <nav aria-label="Explore Chisapani">
+      <a href="/karnali-bridge/">Karnali Pul</a>
+      <a href="/chisapani/">Chisapani Bazar</a>
+      <a href="/karnali-river/">Karnali River</a>
+      <a href="/gallery/">3D gallery</a>
+      <a href="/ne/" lang="ne" hreflang="ne">नेपालीमा पढ्नुहोस्</a>
+    </nav>
     <h2>The bridge</h2>
-    <p>The Karnali Bridge at Chisapani carries the Mahendra Highway across the Karnali River, connecting Kailali district to Bardiya district in western Nepal. The 500-metre cable-stayed bridge opened in 1993. Beyond the west entrance, Chisapani Bazar is known for restaurants serving Karnali river fish.</p>
+    <p>Karnali Bridge (Karnali Pul, <span lang="ne">कर्णाली पुल</span>) at Chisapani carries the Mahendra Highway across the Karnali River (Karnali Nadi, <span lang="ne">कर्णाली नदी</span>), connecting Kailali district to Bardiya district in western Nepal. The 500-metre cable-stayed bridge opened in 1993. Beyond the west entrance, Chisapani Bazar is known for restaurants serving Karnali river fish.</p>
     <h2>About this project</h2>
     <p>Karnali Bridge Walk is a free interactive 3D tour of the bridge and its surroundings. You can walk across, drive a car, fly over the river, or ride a boat, and switch between sunrise, afternoon, sunset and night. Viewpoints include Chisapani Bazar, the Mahendra Highway, the irrigation intake and the main canal.</p>
     <p>Terrain and imagery are built from open data: Copernicus Sentinel, Mapzen elevation, Copernicus DEM and OpenStreetMap.</p>
@@ -143,7 +183,6 @@
 </footer>
 <div id="credits"><a href="https://cloudless.eox.at/">EOxCloudless · Copernicus Sentinel 2024</a> <span>·</span> <a href="https://registry.opendata.aws/terrain-tiles/">Mapzen elevation</a> <span>·</span> <a href="https://doi.org/10.5270/ESA-c5d3d65" title="Produced using Copernicus WorldDEM-30 © DLR e.V. 2010-2014 and © Airbus Defence and Space GmbH 2014-2018 provided under COPERNICUS by the European Union and ESA; all rights reserved.">Copernicus DEM</a> <span>·</span> <a href="https://www.openstreetmap.org/copyright">© OpenStreetMap contributors</a></div>
 <p id="error" role="alert" hidden></p>
-<script type="importmap">{"imports":{"three":"./vendor/three.module.js"}}</script>
 <script type="module">
   function showStartupError(message) {
     document.querySelector('#start').hidden = true;
@@ -155,7 +194,7 @@
   if (location.protocol === 'file:') {
     showStartupError('Open the game through a local web server. See the README for the launch command.');
   } else {
-    import('./walk.js?v=headworks').catch(error => {
+    import('./walk.js?v=school-yard').catch(error => {
       console.error(error);
       const detail = error instanceof Error ? error.message : 'A required game file failed to load.';
       showStartupError(`The 3D scene could not load. ${detail}`);

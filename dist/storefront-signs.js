@@ -1,5 +1,5 @@
 import * as T from 'three';
-import {businessPlacements,civicBuildings,mappedBusinesses} from './map/bazar-businesses.js?v=business-footprints';
+import {businessPlacements,civicBuildings,mappedBusinesses} from './map/bazar-businesses.js?v=resort';
 
 const prefixes=[
   ['Karnali','कर्णाली'],['Chisapani','चिसापानी'],['Seti','सेती'],['Sajha','साझा'],
@@ -95,22 +95,25 @@ export async function addStorefrontSigns(scene,assigned){
   const glyphs=boards.map(([,name])=>name[1]).join(' ');
   await document.fonts.load(nepaliFont,glyphs).catch(()=>{});
 
-  const width=384,height=112,columns=5,perAtlas=90;
+  // Keep each board surrounded by its own background through the first
+  // mip levels. Without gutters, neighbouring signs bleed into one another.
+  const width=384,height=112,pad=12,columns=5,perAtlas=75;
+  const strideX=width+2*pad,strideY=height+2*pad;
   for(let offset=0;offset<boards.length;offset+=perAtlas){
     const batch=boards.slice(offset,offset+perAtlas);
     const canvas=document.createElement('canvas');
-    canvas.width=width*columns;
-    canvas.height=height*Math.ceil(batch.length/columns);
+    canvas.width=strideX*columns;
+    canvas.height=strideY*Math.ceil(batch.length/columns);
     const ctx=canvas.getContext('2d');
     ctx.textAlign='center';
     ctx.textBaseline='alphabetic';
     const positions=[],uvs=[];
     for(const [index,[shop,[english,nepali]]] of batch.entries()){
-      const x=(index%columns)*width,y=Math.floor(index/columns)*height;
+      const x=(index%columns)*strideX+pad,y=Math.floor(index/columns)*strideY+pad;
       const [background,lettering,border]=shop.civic==='police'?['#193c64','#fff9e6','#9db8cb']:
         shop.civic==='hospital'?['#275c57','#fff9e6','#abd9c8']:palettes[shop.rank%palettes.length];
       ctx.fillStyle=background;
-      ctx.fillRect(x,y,width,height);
+      ctx.fillRect(x-pad,y-pad,strideX,strideY);
       ctx.strokeStyle=border;
       ctx.lineWidth=3;
       ctx.strokeRect(x+5,y+5,width-10,height-10);
@@ -139,7 +142,7 @@ export async function addStorefrontSigns(scene,assigned){
     const texture=new T.CanvasTexture(canvas);
     texture.colorSpace=T.SRGBColorSpace;
     texture.anisotropy=4;
-    const mesh=new T.Mesh(geometry,new T.MeshStandardMaterial({map:texture,roughness:.83,polygonOffset:true,polygonOffsetFactor:-1,polygonOffsetUnits:-1}));
+    const mesh=new T.Mesh(geometry,new T.MeshStandardMaterial({map:texture,roughness:.83}));
     mesh.name='Chisapani Bazar storefront signs';
     mesh.receiveShadow=true;
     scene.add(mesh);

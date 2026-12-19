@@ -1,3 +1,5 @@
+import {cableMesh} from './antialias.js';
+import {finish} from './surface-detail.js';
 import * as T from 'three';
 import {towerSites} from './map/karnali-132kv.js';
 
@@ -5,14 +7,15 @@ import {towerSites} from './map/karnali-132kv.js';
 // are visual estimates based on NEA references (see README).
 const westBank=4115172950,eastBank=4115172940;
 const up=new T.Vector3(0,1,0);
-const steel=0x9b9f9c,brace=0x838984;
+const steel=0xbfc1bd,brace=0xa8afad;
 
 export function buildTransmission(scene,project,ground){
   const sites=towerSites.map(([id,lat,lon])=>{
     const {x,z}=project(lat,lon);
     return {id,base:new T.Vector3(x,ground(x,z),z),anchors:[]};
   });
-  const frame=new T.MeshStandardMaterial({roughness:.63,metalness:.28});
+  const frame=finish(new T.MeshStandardMaterial({roughness:.39,metalness:.45}),'metal');
+  const concrete=new T.MeshStandardMaterial({color:0xa49e90,roughness:.91});
   const cube=new T.BoxGeometry(),part=new T.Object3D();
   // Revolve a dished glass skirt with a rolled lip around the pin.
   // The profile spans the original 235 mm diameter and 65 mm depth.
@@ -26,25 +29,20 @@ export function buildTransmission(scene,project,ground){
     transparent:true,opacity:.78,depthWrite:false,envMapIntensity:.8});
   const distantSkirt=new T.CylinderGeometry(.084,.1175,.065,8).translate(0,.0325,0);
   const distantGlass=new T.MeshStandardMaterial({color:0x528a89,roughness:.32});
-  const lines=new T.LineBasicMaterial({color:0x323637,transparent:true,opacity:.52,depthWrite:false});
-  // A fixed one-pixel line is too prominent from high above town.
-  lines.onBeforeCompile=shader=>{
-    shader.fragmentShader=shader.fragmentShader.replace('#include <opaque_fragment>',
-      'diffuseColor.a*=1.-.78*smoothstep(70.,420.,1./gl_FragCoord.w);\n#include <opaque_fragment>');
-  };
   const markers=new T.InstancedMesh(new T.SphereGeometry(.33,12,8),
     new T.MeshStandardMaterial({color:0xed682b}),2);
   const banks=sites.filter(s=>s.id===westBank||s.id===eastBank);
   const pinShape=new T.CylinderGeometry(.032,.032,1.56,12);
   const pinMetal=new T.MeshStandardMaterial({color:0x58605f,metalness:.46,roughness:.47});
-  const pieces=[],wires=[],footprints=[],pins=[];
+  const bases=[],pieces=[],wires=[],footprints=[],pins=[];
   function bar(a,b,width,tint=steel){
     const axis=b.clone().sub(a);
     part.position.lerpVectors(a,b,.5);
     part.scale.set(width,axis.length(),width);
     part.quaternion.setFromUnitVectors(up,axis.normalize());
     part.updateMatrix();
-    pieces.push([part.matrix.clone(),tint]);
+    if(tint===null) bases.push(part.matrix.clone());
+    else pieces.push([part.matrix.clone(),tint]);
   }
   function tower(site,previous,next){
     const {base,anchors}=site;
@@ -64,7 +62,7 @@ export function buildTransmission(scene,project,ground){
     const bottom=ring(0,foot);
     for(const leg of bottom){
       leg.y=ground(leg.x,leg.z)+.55;
-      bar(leg.clone().addScaledVector(up,-1.1),leg,.84,0xa49e90);
+      bar(leg.clone().addScaledVector(up,-1.1),leg,.84,null);
     }
     const levels=[[4,foot*.78],[7.6,foot*.59],[11,1.34],[14,.99]];
     if(crossing) levels.push([18,.92]);
@@ -183,7 +181,7 @@ export function buildTransmission(scene,project,ground){
     });
     lattice.name='132 kV lattice towers';
     lattice.castShadow=lattice.receiveShadow=true;
-    const cable=new T.LineSegments(new T.BufferGeometry().setFromPoints(wires),lines);
+    const cable=cableMesh(wires,0x323637);
     cable.name='Kohalpur–Bhurigaun–Lamki 132 kV';
     const rods=new T.InstancedMesh(pinShape,pinMetal,pins.length);
     pins.forEach((matrix,j)=>rods.setMatrixAt(j,matrix));
@@ -191,7 +189,10 @@ export function buildTransmission(scene,project,ground){
     pins.length=0;
     pieces.length=wires.length=0;
   });
-  scene.add(markers);
+  const foundations=new T.InstancedMesh(cube,concrete,bases.length);
+  bases.forEach((matrix,i)=>foundations.setMatrixAt(i,matrix));
+  foundations.castShadow=foundations.receiveShadow=true;
+  scene.add(markers,foundations);
   return {footprints,west:banks[0].base,east:banks[1].base,
     atFooting:(x,z)=>sites.some(({base})=>Math.abs(x-base.x)<6&&Math.abs(z-base.z)<6)};
 }

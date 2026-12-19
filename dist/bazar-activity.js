@@ -6,9 +6,9 @@ const cube=new T.BoxGeometry();
 const sphere=new T.SphereGeometry(1,10,7);
 const tire=new T.CylinderGeometry(.5,.5,1,12);
 tire.rotateZ(Math.PI/2);
-const bicycleTire=new T.TorusGeometry(.325,.019,6,20);
+const bicycleTire=new T.TorusGeometry(.325,.019,6,32);
 bicycleTire.rotateY(Math.PI/2);
-const bicycleRim=new T.TorusGeometry(.308,.008,5,20);
+const bicycleRim=new T.TorusGeometry(.308,.008,5,32);
 bicycleRim.rotateY(Math.PI/2);
 const materials=new Map([[0xe7e3c8,headlamp],[0xb04031,tailLamp]]);
 const roundForm=new T.SphereGeometry(1,16,12);
@@ -90,8 +90,57 @@ const distantTorso=new T.LatheGeometry([
 const distantSleeve=new T.CylinderGeometry(.46,.34,1,6);
 const distantTrouser=new T.CylinderGeometry(.48,.31,1,7);
 const frameTube=new T.CylinderGeometry(.5,.5,1,8);
-const roadTire=new T.TorusGeometry(.40,.10,8,26).rotateY(Math.PI/2);
+// A tyre section revolved around the axle, with a flat tread and rolled
+// shoulders. The two narrow grooves are cut into the tread itself.
+const roadTire=new T.LatheGeometry([
+  [.30,-.43],[.335,-.48],[.41,-.5],[.473,-.46],[.496,-.36],
+  [.50,-.18],[.491,-.165],[.491,-.14],[.50,-.125],
+  [.50,.125],[.491,.14],[.491,.165],[.50,.18],
+  [.496,.36],[.473,.46],[.41,.5],[.335,.48],[.30,.43],[.30,-.43]
+].map(([r,y])=>new T.Vector2(r,y)),36).rotateZ(Math.PI/2);
+const motorTire=new T.TorusGeometry(.40,.10,10,36).rotateY(Math.PI/2);
+const rimLip=new T.TorusGeometry(.48,.02,6,36).rotateY(Math.PI/2);
+const wheelDisc=new T.CylinderGeometry(.5,.5,1,36).rotateZ(Math.PI/2);
+const wheelArch=new T.CylinderGeometry(.5,.5,1,24,1,false,0,Math.PI).rotateZ(Math.PI/2);
 
+function roadWheel(vehicle,side,z,width,radius,heavy,detailed){
+  const wheel=new T.Group();
+  const tread=heavy?.265:.202;
+  const outside=width/2+(heavy?.057:.048);
+  const diameter=2*radius;
+  wheel.position.set(side*(outside-tread/2),radius,z);
+  vehicle.add(wheel);
+  // The liner belongs to the body. All the hardware stays within the sidewall.
+  if(detailed){
+    piece(vehicle,0x141718,side*(width/2+.004),radius,z,.046,diameter*1.13,diameter*1.13,wheelArch);
+  }
+  piece(wheel,0x242629,0,0,0,tread,diameter,diameter,detailed?roadTire:tire);
+  const rim=diameter*.63;
+  if(!detailed){
+    piece(wheel,0x999e9e,side*(tread/2+.003),0,0,.01,rim,rim,tire);
+    return wheel;
+  }
+  if(heavy&&z<0) piece(wheel,0x242629,-side*(tread+.018),0,0,tread,diameter,diameter,roadTire);
+  const face=side*(tread/2-.012);
+  piece(wheel,0x373b3f,0,0,0,tread-.046,rim,rim,wheelDisc);
+  piece(wheel,0xc3c6c6,face,0,0,.30,rim,rim,rimLip);
+  const count=heavy?8:5;
+  if(heavy) piece(wheel,0x939899,face-side*.008,0,0,.012,rim*.94,rim*.94,wheelDisc);
+  for(let i=0;i<count;i++){
+    const angle=i*2*Math.PI/count;
+    const y=Math.cos(angle),z=Math.sin(angle);
+    if(heavy){
+      piece(wheel,0x25292c,face,y*rim*.36,z*rim*.36,.005,rim*.129,rim*.129,tire);
+    }else{
+      const spoke=piece(wheel,0xb6bcbf,face,y*rim*.274,z*rim*.274,.017,rim*.43,.045,roundedBox);
+      spoke.rotation.x=angle+.12;
+    }
+    piece(wheel,0xd5d5c9,face+side*.015,y*rim*.116,z*rim*.116,.014,.019,.019,tire);
+  }
+  piece(wheel,0x777e82,face,0,0,.026,rim*.32,rim*.32,wheelDisc);
+  piece(wheel,0x42484a,face+side*.015,0,0,.011,rim*.146,rim*.146,tire);
+  return wheel;
+}
 // A brimless, tapered crown with a raised front and a shared woven pattern.
 const topiGeometry=new T.CylinderGeometry(.082,.108,.12,16);
 const topiPositions=topiGeometry.attributes.position;
@@ -655,6 +704,10 @@ function makeBicycle(color,index,detailed=false){
     for(const [geometry,tint] of [[bicycleTire,0x302e2b],[bicycleRim,0xbebbb2]]){
       piece(wheel,tint,0,0,0,1,1,1,geometry);
     }
+    piece(wheel,0x747d81,0,0,0,z<0?.14:.109,.038,.038,tire);
+    if(detailed){
+      for(const side of [-1,1]) piece(wheel,0xa6aeae,side*.027,0,0,.006,.072,.072,tire);
+    }
     wheel.add(new T.LineSegments(detailed?lacedWheel:simpleSpokes,spokeMetal));
     model.add(wheel);wheels.push(wheel);
   }
@@ -718,10 +771,19 @@ function makeVehicle(type,color,detailed=false){
     const wheels=[];
     for(const z of [-.64,.65]){
       const wheel=new T.Group();wheel.position.set(0,.30,z);
-      piece(wheel,rubber,0,0,0,.56,.60,.60,roadTire);
-      piece(wheel,trim,0,0,0,.96,.72,.72,bicycleRim);
-      piece(wheel,0x797b76,0,0,0,.14,.105,.105,tire);
-      for(let i=0;i<3;i++) piece(wheel,0x737976,0,0,0,.046,.439,.027,roundedBox).rotation.x=i*Math.PI/3;
+      piece(wheel,0x222428,0,0,0,z<0?.625:.51,.60,.60,motorTire);
+      piece(wheel,0xabb1b2,0,0,0,.95,.466,.466,rimLip);
+      piece(wheel,0x63696b,0,0,0,.212,.093,.093,tire);
+      for(let i=0;i<5;i++){
+        const a=i*Math.PI*.4;
+        const spoke=piece(wheel,0x575d60,0,.133*Math.cos(a),.133*Math.sin(a),.031,.195,.025,body);
+        spoke.rotation.x=a+.15;
+      }
+      if(detailed){
+        piece(wheel,0x949b9e,.047,0,0,.009,.224,.224,wheelDisc);
+        piece(wheel,0x363c3e,.053,0,0,.012,.118,.118,tire);
+        piece(vehicle,0x873e29,.061,.356,z-.073,.036,.069,.046,roundedBox);
+      }
       wheels.push(wheel);vehicle.add(wheel);
     }
     vehicle.userData.wheels=wheels;vehicle.userData.wheelRadius=.30;
@@ -766,22 +828,7 @@ function makeVehicle(type,color,detailed=false){
   const wheels=[];
   for(const side of [-1,1]){
     for(const z of [-length*.30,length*.32]){
-      const wheel=new T.Group();
-      wheel.position.set(side*width*.48,radius,z);
-      piece(wheel,rubber,0,0,0,detailed?.86:.24,radius*2,radius*2,detailed?roadTire:tire);
-      const rimDiameter=radius*(detailed?1.31:.87);
-      piece(wheel,detailed?0x434747:trim,side*width*(detailed?.042:.065),0,0,.05,rimDiameter,rimDiameter,tire);
-      if(detailed){
-        piece(wheel,0x575c58,side*width*.08,0,0,.053,radius*.40,radius*.40,tire);
-        for(let i=0;i<5;i++){
-          const angle=i*Math.PI*.4;
-          const spoke=piece(wheel,trim,side*width*.092,Math.cos(angle)*radius*.36,
-            Math.sin(angle)*radius*.36,.018,radius*.53,.039);
-          spoke.rotation.x=angle;
-        }
-      }
-      vehicle.add(wheel);
-      wheels.push(wheel);
+      wheels.push(roadWheel(vehicle,side,z,width,radius,bus||truck,detailed));
     }
   }
   vehicle.userData.wheels=wheels;
@@ -809,28 +856,39 @@ function makeVehicle(type,color,detailed=false){
     if(!detailed||bus) piece(vehicle,glass,0,screenY,cabZ-cabLength/2-.013,width*.77,screenHeight,.027,body);
   }
   const panes=bus?6:truck?1:2;
+  const compact=detailed&&!bus&&!truck;
+  const lampY=compact?.623:deck+.32;
+  const bumperY=compact?.478:deck+.13;
   for(const side of [-1,1]){
     for(let i=0;i<panes&&(!detailed||bus||truck);i++){
       const z=cabZ+cabLength*((i+.5)/panes-.5);
-      piece(vehicle,glass,side*(detailed?(bus?1.135:1.055):width*.46+.013),screenY,z,.027,screenHeight,cabLength/panes-.11,body);
+      const pane=piece(vehicle,glass,side*(detailed?(bus?1.135:1.055):width*.46+.013),screenY,z,.027,screenHeight,cabLength/panes-.11,body);
+      if(detailed){
+        pane.material=windowMaterial;
+        piece(vehicle,0x23282a,side*(bus?1.153:1.072),screenY+.18,z,.015,.028,cabLength/panes-.11);
+      }
     }
-    piece(vehicle,0xe7e3c8,side*width*.34,deck+.32,length/2+.014,.24,.16,.04);
-    piece(vehicle,0xb04031,side*width*.36,deck+.28,-length/2-.014,.22,.14,.04);
+    piece(vehicle,0xe7e3c8,side*width*.33,lampY,length/2+.014,.24,compact?.098:.16,.048,body);
+    if(detailed) piece(vehicle,0xd5832f,side*width*.41,lampY,length/2+.01,.046,.081,.058,roundedBox);
+    piece(vehicle,0xb04031,side*width*.34,compact?.625:deck+.28,-length/2-.014,.22,compact?.103:.14,.051,body);
     if(bus) piece(vehicle,0xe1ca8b,side*(width/2+.012),deck+.47,0,.023,.11,length-.11);
   }
   if(detailed){
-    const bumper=0x626963;
-    piece(vehicle,bumper,0,deck+.13,length/2-.015,width*.89,.17,.12,roundedBox);
-    piece(vehicle,bumper,0,deck+.13,-length/2+.015,width*.89,.17,.12,roundedBox);
-    piece(vehicle,0x2e3735,0,deck+.34,length/2-.01,width*.43,.19,.074,roundedBox);
-    piece(vehicle,0xb2b6ae,0,deck+.35,length/2+.032,width*.38,.026,.016);
-    piece(vehicle,0xe4d7ad,0,deck+.16,-length/2-.05,.26,.097,.013,roundedBox);
+    const bumper=0x424b4e;
+    for(const end of [-1,1]){
+      piece(vehicle,0x851e2b,0,bumperY,end*(length/2+.057),.322,.104,.019,roundedBox);
+      piece(vehicle,0xf4e9cd,0,bumperY,end*(length/2+.068),.205,.015,.007);
+    }
+    piece(vehicle,bumper,0,bumperY,length/2-.015,width*(compact?.83:.89),compact?.13:.17,.12,roundedBox);
+    piece(vehicle,bumper,0,bumperY,-length/2+.015,width*(compact?.83:.89),compact?.13:.17,.12,roundedBox);
+    piece(vehicle,0x20272a,0,lampY,length/2-.01,width*.43,compact?.113:.19,.074,roundedBox);
+    for(const i of [-1,0,1]) piece(vehicle,0x919a9a,0,lampY+i*.032,length/2+.032,width*.38,.009,.016);
     for(const side of [-1,1]){
       const mirrorZ=cabZ+cabLength*.37;
-      piece(vehicle,bumper,side*width*.49,screenY-.15,mirrorZ,.20,.038,.058,roundedBox);
-      piece(vehicle,0x77878a,side*(width*.54+.04),screenY-.095,mirrorZ,.096,.129,.074,roundedBox);
-      piece(vehicle,trim,side*(width*.46+.02),screenY-screenHeight*.64,
-        cabZ+cabLength*.16,.022,.042,.162,roundedBox);
+      piece(vehicle,bumper,side*width*.48,screenY-.15,mirrorZ,compact?.32:.31,.038,.058,roundedBox);
+      piece(vehicle,0x505a5e,side*(width*.54+.04),screenY-.095,mirrorZ,compact?.145:.096,compact?.094:.19,.086,roundedBox);
+      if(!bus) piece(vehicle,trim,side*(compact?.821:1.05),compact?.817:1.53,
+        cabZ+cabLength*.16,.035,.032,.149,roundedBox);
     }
   }
   if(truck){
@@ -839,13 +897,21 @@ function makeVehicle(type,color,detailed=false){
   }
   if(detailed&&truck){
     piece(vehicle,0x676c5c,0,deck+1.10,-2.84,width*.90,.55,.07,roundedBox);
+    for(const side of [-1,1]){
+      piece(vehicle,0x455056,side*1.079,1.01,1.94,.023,.083,1.78);
+      piece(vehicle,0x353e40,side*1.063,.647,1.065,.193,.075,.564,roundedBox);
+    }
     for(const side of [-1,1]) for(let i=0;i<5;i++){
       piece(vehicle,0x464e42,side*width*.47,deck+1.12,-2.73+i*.84,.043,.56,.052);
     }
   }else if(detailed&&bus){
-    piece(vehicle,0x303936,-1.134,1.47,2.41,.03,1.84,.69,roundedBox);
-    piece(vehicle,glass,-1.153,1.86,2.41,.016,.84,.56,roundedBox);
-    piece(vehicle,0xc2b998,-1.155,.62,2.41,.024,.052,.64);
+    for(const side of [-1,1]){
+      piece(vehicle,0x364849,side*1.133,1.516,0,.019,.065,6.62);
+      piece(vehicle,0x465552,side*1.13,.68,0,.035,.085,3.32);
+    }
+    piece(vehicle,0x303936,-1.148,1.58,1.29,.03,1.84,.69,roundedBox);
+    piece(vehicle,glass,-1.172,1.86,1.29,.016,.84,.56,roundedBox);
+    piece(vehicle,0xc2b998,-1.155,.62,1.29,.024,.052,.64);
   }else if(detailed){
     for(const side of [-1,1]){
       frameBar(vehicle,0x555852,[side*.839,.45,-.12],[side*.839,.924,-.07],.012);
@@ -878,7 +944,7 @@ function addContact(model,width,length){
 // Only these shared shapes with the plain piece() finish are interchangeable.
 function batchActivity(scene,group){
   const shapes=new Set([cube,sphere,tire,roundForm,roundedBox,distantTorso,distantSleeve,
-    distantTrouser,frameTube,suruwalLeg,bicycleRim,bicycleTire,roadTire,taperedLeg]);
+    distantTrouser,frameTube,suruwalLeg,bicycleRim,bicycleTire,roadTire,motorTire,rimLip,wheelDisc,wheelArch,taperedLeg]);
   const paint=new T.MeshStandardMaterial({roughness:.76});
   const batches=new Map(),parts=new WeakMap();
   function collect(model){
@@ -1095,7 +1161,8 @@ export function createBazarActivity({scene,roadPose,trafficRoute,bridgeLength,bo
   const boatPose={x:0,y:0,z:0};
   const wakeCandidates=[];
   const vehicleColors=[0x38756a,0x9b3730,0xb8b8ad,0x7e884e,0x4a6c8a,0xc0a373,0x806051];
-  const frustum=new T.Frustum();
+  const frustum=new T.Frustum(),mirrorFrustum=new T.Frustum();
+  let mirrorsActive=false;
   const viewProjection=new T.Matrix4();
   // Include a buffer beyond the viewport so actors can enter without spawning at its edge.
   const activationArea=new T.Sphere(new T.Vector3(),24);
@@ -1226,7 +1293,8 @@ export function createBazarActivity({scene,roadPose,trafficRoute,bridgeLength,bo
     if(!pose) return false;
     activationArea.center.set(pose.x,pose.y+.85,pose.z);
     return camera.position.distanceToSquared(activationArea.center)<range**2 &&
-      frustum.intersectsSphere(activationArea);
+      (frustum.intersectsSphere(activationArea)||(mirrorsActive&&
+        camera.position.distanceToSquared(activationArea.center)<130**2&&mirrorFrustum.intersectsSphere(activationArea)));
   }
 
   function closeEnough(actor,pose,camera,distance){
@@ -1269,6 +1337,16 @@ export function createBazarActivity({scene,roadPose,trafficRoute,bridgeLength,bo
     model.rotation.y=pose.yaw+(direction<0?Math.PI:0);
     return true;
   }
+  // Sit both axles on the local road grade, including the bridge approaches.
+  function fitAxles(model,wheels,station,direction,lateral,path,street){
+    const back=wheels[0].position.z,front=wheels[1].position.z;
+    const a=path(station+direction*back,lateral,street);
+    const b=path(station+direction*front,lateral,street);
+    const grade=a&&b?(b.y-a.y)/(front-back):0;
+    model.rotation.order='YXZ';
+    model.rotation.x=-Math.atan(grade);
+    if(a&&b) model.position.y=a.y-grade*back;
+  }
   const routeLength=trafficRoute.end-trafficRoute.start;
   populate('sparse');
   return {
@@ -1280,7 +1358,12 @@ export function createBazarActivity({scene,roadPose,trafficRoute,bridgeLength,bo
     },
     setDensity:populate,
     refreshParts,
-    update(seconds,camera,vehicleSounds){
+    update(seconds,camera,vehicleSounds,rear){
+      mirrorsActive=!!rear;
+      if(rear){
+        rear.updateMatrixWorld();
+        mirrorFrustum.setFromProjectionMatrix(viewProjection.multiplyMatrices(rear.projectionMatrix,rear.matrixWorldInverse));
+      }
       if(!group.visible) return 0;
       seconds-=sessionStart;
       wakeCandidates.length=0;
@@ -1301,6 +1384,7 @@ export function createBazarActivity({scene,roadPose,trafficRoute,bridgeLength,bo
         const {model}=selectModel(vehicle,detailed,group,close=>({model:makeVehicle(type,color,close)}));
         applyPose(model,pose,direction);
         if(model.userData.wheels){
+          fitAxles(model,model.userData.wheels,station,direction,-direction*1.78,trafficRoute.pose);
           const wheelAngle=wrap(seconds*7.6/model.userData.wheelRadius,2*Math.PI);
           for(const wheel of model.userData.wheels) wheel.rotation.x=wheelAngle;
         }
@@ -1324,6 +1408,7 @@ export function createBazarActivity({scene,roadPose,trafficRoute,bridgeLength,bo
           ?{model:makeVehicle('motorcycle',color,close)}:makeBicycle(color,index,close));
         applyPose(model,pose,direction);
         const rolling=wheels??model.userData.wheels;
+        fitAxles(model,rolling,station,direction,-direction*(motorcycle?.79:.43),roadPose,street);
         for(const wheel of rolling) wheel.rotation.x=travel/(model.userData.wheelRadius??.344);
         if(pedal) pedal(travel*1.45);
       }

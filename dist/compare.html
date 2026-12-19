@@ -3,7 +3,34 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Karnali Bridge Drawing Comparison</title>
+<!-- search -->
+<title>Karnali Bridge drawings | Compare the tower and deck in 3D</title>
+<meta name="description" content="Overlay Nepal’s Department of Roads drawings on a 3D model of Karnali Bridge at a shared scale. Compare the tower, deck section and Bardiya anchorage.">
+<meta name="robots" content="max-image-preview:large">
+<link rel="canonical" href="https://karnali-bridge.pages.dev/compare">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Karnali Bridge Walk">
+<meta property="og:title" content="Karnali Bridge drawings | Compare the tower and deck in 3D">
+<meta property="og:description" content="Overlay Nepal’s Department of Roads drawings on a 3D model of Karnali Bridge at a shared scale. Compare the tower, deck section and Bardiya anchorage.">
+<meta property="og:url" content="https://karnali-bridge.pages.dev/compare">
+<meta property="og:locale" content="en_NP">
+<meta property="og:image" content="https://karnali-bridge.pages.dev/views/flight.jpg">
+<meta property="og:image:width" content="1600">
+<meta property="og:image:height" content="900">
+<meta property="og:image:alt" content="The tower standing on the gravel bar towards the Bardiya end">
+<meta name="twitter:card" content="summary_large_image">
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "WebPage",
+  "name": "Drawing comparison",
+  "url": "https://karnali-bridge.pages.dev/compare",
+  "description": "Overlay Nepal’s Department of Roads drawings on a 3D model of Karnali Bridge at a shared scale. Compare the tower, deck section and Bardiya anchorage.",
+  "image": "https://karnali-bridge.pages.dev/views/flight.jpg",
+  "inLanguage": "en"
+}
+</script>
+<!-- /search -->
 <style>
 *{box-sizing:border-box}
 body{margin:0;background:#ecf0eb;color:#203129;font:1rem system-ui,sans-serif}
@@ -54,7 +81,7 @@ figcaption{font-size:clamp(.8rem,2.5vw,1rem);font-weight:650;padding:8px 0}
   <figure>
     <figcaption id="model-caption">As-built drawing in red over the 3D model</figcaption>
     <div class="panel">
-      <iframe id="model" src="./index.html?drawing=tower" title="Registered orthographic view of the playable model"></iframe>
+      <iframe id="model" src="/?drawing=tower" title="Registered orthographic view of the playable model"></iframe>
       <img id="ink" src="./drawings/tower-ink.webp" alt="">
     </div>
   </figure>
@@ -62,6 +89,7 @@ figcaption{font-size:clamp(.8rem,2.5vw,1rem);font-weight:650;padding:8px 0}
 <p id="scale-note" class="scale-note">Registered to the tower centerline and deck level using the 120 m tower height.</p>
 <p id="difference" aria-live="polite">Measured from the straightened scan: about 4.5 m deep at the upper crossbeam and 6.0 m at the lower one. The leg spacing and braced tie were adjusted to follow the transverse drawing.</p>
 <a href="https://dor.gov.np/home/publication/qrdc-standard-and-other-drawings/force/karnali-cable-stayed-bridge-ew-highway">Download the Department of Roads drawing set</a>
+<p><a href="/karnali-bridge/">Bridge history and spans</a> · <a href="/gallery/">3D gallery</a> · <a href="/ne/" lang="ne">नेपाली</a></p>
 </main>
 <script type="module">
 import {drawingViews} from './drawing-registration.js';
@@ -117,7 +145,7 @@ function selectView(view){
   image.src='./drawings/'+view+'.webp';
   image.alt=alt;
   ink.src='./drawings/'+view+'-ink.webp';
-  document.querySelector('#model').src='./index.html?drawing='+view;
+  document.querySelector('#model').src='/?drawing='+view;
   document.querySelector('#scale-note').textContent=calibration;
   document.querySelector('#difference').textContent=changes;
 }

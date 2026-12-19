@@ -36,7 +36,7 @@ export const businessPlacements=new Map([
   [9793134838,{vertex:[-499.78,13.81]}],
   [9793134842,{vertex:[-407.66,34.61]}],
   [9793134849,{vertex:[-374.24,-119.99],facade:{
-    floors:3,wall:0xa89b84,trim:0x6e5040,roof:0x89564a,roofHeight:.9,stone:true
+    floors:4,wall:0xcabb9f,trim:0x694e3f,roof:0xa83932,roofHeight:1.64,stone:true,resort:true
   }}],
   ["new-city",{vertex:[-488.04,-12.01]}],
   ["maski",{vertex:[-400.76,-199.92]}],
