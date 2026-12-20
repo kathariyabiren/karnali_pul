@@ -47,20 +47,22 @@ function sampledRows(stations){
 
 export const openCanalOutlines=openReaches.map(reach=>reach.outline);
 
-export function buildMainCanal({group,level,groundHeight,concrete,wetConcrete,clock,bank,terrainUV}){
+export function buildMainCanal({group,level,groundHeight,concrete,wetConcrete,clock}){
   const recess=new T.MeshStandardMaterial({color:0x283632,roughness:1,side:T.DoubleSide});
   const joints=concrete.clone();
   joints.customProgramCacheKey=()=>'canal-lining';
   joints.onBeforeCompile=shader=>{
     concrete.onBeforeCompile(shader);
-    shader.vertexShader='varying float canalDistance;\n'+shader.vertexShader.replace(
-      '#include <begin_vertex>','#include <begin_vertex>\ncanalDistance=uv.x;');
-    shader.fragmentShader='varying float canalDistance;\n'+shader.fragmentShader.replace(
+    shader.vertexShader='varying vec2 canalDistance;\n'+shader.vertexShader.replace(
+      '#include <begin_vertex>','#include <begin_vertex>\ncanalDistance=uv;');
+    shader.fragmentShader='varying vec2 canalDistance;\n'+shader.fragmentShader.replace(
       '#include <color_fragment>',`#include <color_fragment>
-      float interval=abs(fract(canalDistance/5.+.5)-.5)*5.;
-      float aa=max(.005,fwidth(canalDistance)*.5);
-      float seam=(1.-smoothstep(.021-aa,.021+aa,interval))*(1.-smoothstep(.05,.4,aa));
-      diffuseColor.rgb*=1.-.52*seam;
+      // Continue the lining joints across both shoulders. Fade subpixel seams.
+      vec2 spacing=vec2(5.,4.);
+      vec2 interval=abs(fract(canalDistance/spacing+.5)-.5)*spacing;
+      vec2 aa=max(vec2(.005),fwidth(canalDistance)*.5);
+      vec2 seam=(1.-smoothstep(.021-aa,.021+aa,interval))*(1.-smoothstep(vec2(.05),vec2(.4),aa));
+      diffuseColor.rgb*=1.-.52*max(seam.x,seam.y);
     `);
   };
   const water=new T.MeshStandardMaterial({color:0x397d79,roughness:.38,side:T.DoubleSide});
@@ -109,7 +111,7 @@ export function buildMainCanal({group,level,groundHeight,concrete,wetConcrete,cl
   // Merge lining and portal panels per reach. The renderer can still
   // cull distant reaches without a draw call for every jamb and cap.
   const batches=new Map();
-  function addMesh(rows,profiles,material,useMap=false){
+  function addMesh(rows,profiles,material){
     if(!batches.has(material)) batches.set(material,{positions:[],uv:[],indices:[]});
     const {positions,uv,indices}=batches.get(material);
     const base=positions.length/3;
@@ -118,7 +120,7 @@ export function buildMainCanal({group,level,groundHeight,concrete,wetConcrete,cl
         const point=offset(row,width);
         const y=height(row,point.x,point.y);
         positions.push(point.x,y,point.y);
-        uv.push(...(useMap?terrainUV(point.x,point.y):[row.chainage,width]));
+        uv.push(row.chainage,width);
       }
     }
     const count=profiles.length;
@@ -213,14 +215,14 @@ export function buildMainCanal({group,level,groundHeight,concrete,wetConcrete,cl
         [edge+side*.42,cap],[edge+side*.42,crest]],joints);
     }
     addMesh(rows,[[-corridorHalfWidth-.40,realGround],[-edgeWidth,realGround],[-17.5,shoulder],
-      [-10.5,crest],[-crestHalfWidth-.42,crest]],bank,true);
+      [-10.5,crest],[-crestHalfWidth-.42,crest]],joints);
     addMesh(rows,[[crestHalfWidth+.42,crest],[10.5,crest],
-      [17.5,shoulder],[edgeWidth,realGround],[corridorHalfWidth+.40,realGround]],bank,true);
+      [17.5,shoulder],[edgeWidth,realGround],[corridorHalfWidth+.40,realGround]],joints);
     // Carry the bank below the terrain cut so low and oblique views
     // cannot see through the seam between separate meshes.
     for(const side of [-1,1]){
       const edge=side*edgeWidth;
-      addMesh(rows,[[edge,bankFoot],[edge,realGround]],bank,true);
+      addMesh(rows,[[edge,bankFoot],[edge,realGround]],joints);
     }
     addMesh(rows,[[-waterHalfWidth,flowY],[waterHalfWidth,flowY]],water);
     portal(rows[0],-1);

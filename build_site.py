@@ -1,4 +1,5 @@
 """Build the static guides, search metadata and sitemap. No third-party dependencies."""
+from hashlib import sha256
 from html import escape
 from pathlib import Path
 import json
@@ -23,7 +24,7 @@ PAGES = {
     "/karnali-river/": ("River", "Karnali River", "Karnali River at Chisapani | From the hills to the Terai",
                         "See how the Karnali Nadi changes at Chisapani. Follow the river from the hills beneath Karnali Bridge to the gravel bars and channels of the Terai.", "boat"),
     "/gallery/": ("Gallery", "The crossing in 3D", "Karnali Bridge 3D gallery | Chisapani from the air and river",
-                  "View five full-resolution screenshots from Karnali Bridge Walk, from the market above the west bank to the steelwork underneath the deck.", "preview"),
+                  "Explore Karnali Bridge Walk in seven screenshots, including the view from a raft, the irrigation intake and a sunset drive across the bridge.", "preview"),
     "/compare": ("Drawings", "Drawing comparison", "Karnali Bridge drawings | Compare the tower and deck in 3D",
                  "Overlay Nepal’s Department of Roads drawings on a 3D model of Karnali Bridge at a shared scale. Compare the tower, deck section and Bardiya anchorage.", "flight"),
     "/ne/": ("नेपाली", "कर्णाली पुल", "कर्णाली पुल, चिसापानी | कर्णाली नदी र बजारको ३डी भ्रमण",
@@ -34,7 +35,9 @@ IMAGES = {
     "deck": "The tower and stay cables seen from the road",
     "flight": "The tower standing on the gravel bar towards the Bardiya end",
     "market": "Chisapani Bazar above the intake and the riverside steps",
-    "boat": "Steel trusses above the raft on the Karnali River",
+    "intake": "Irrigation gates and riverside steps below Chisapani Bazar",
+    "boat": "Looking up at the steel trusses from a raft on the Karnali River",
+    "drive": "The view through the windscreen from the Bardiya end at sunset",
 }
 NE_NAV = ["३डी भ्रमण", "पुल", "चिसापानी", "नदी", "तस्बिरहरू", "रेखाचित्र", "नेपाली"]
 
@@ -50,7 +53,9 @@ def write(path, content):
 
 
 def image_path(key):
-    return "/preview.jpg" if key == "preview" else f"/views/{key}.jpg"
+    path = "/preview.jpg" if key == "preview" else f"/views/{key}.jpg"
+    version = sha256((DIST / path.lstrip("/")).read_bytes()).hexdigest()[:12]
+    return f"{path}?v={version}"
 
 
 def head(route):

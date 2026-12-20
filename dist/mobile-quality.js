@@ -4,7 +4,16 @@ const tiers=[
   {pixelRatio:.85,shadowSize:512,reflectionScale:.45,reflectionInterval:.133}
 ];
 
-export function monitorMobileQuality(apply){
+// Desktop keeps native resolution as its floor. Only reduce supersampling
+// and secondary passes after sustained pressure, with a slow recovery.
+const desktopTiers=[
+  tiers[0],
+  {pixelRatio:1.35,shadowSize:2048,reflectionScale:.82,reflectionInterval:.082},
+  {pixelRatio:1,shadowSize:1024,reflectionScale:.68,reflectionInterval:.1}
+];
+
+export function monitorQuality(phone,apply){
+  const levels=phone?tiers:desktopTiers;
   let tier=0, duration=0,frames=0,slow=0,fast=0,settleUntil=0;
 
   function reset(now){
@@ -30,11 +39,11 @@ export function monitorMobileQuality(apply){
       // when the camera moves between quiet and demanding parts of the scene.
       slow=fps<(tier===0?42:35)?slow+1:0;
       fast=fps>=54?fast+1:0;
-      const next=slow>=2?Math.min(tier+1,tiers.length-1):fast>=8?Math.max(tier-1,0):tier;
+      const next=slow>=2?Math.min(tier+1,levels.length-1):fast>=8?Math.max(tier-1,0):tier;
       if(next===tier) return;
       tier=next;
       reset(now);
-      apply(tiers[tier]);
+      apply(levels[tier]);
     }
   };
 }

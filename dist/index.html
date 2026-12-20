@@ -4,6 +4,10 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 
+<meta name="theme-color" content="#142827">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<link rel="manifest" href="./game.webmanifest">
 <meta name="google-site-verification" content="KFnI43_1aegTQV6_kUSpxfe_DAZgGfqZhOqLJiYtiqQ" />
 <!-- search -->
 <title>Karnali Bridge (Karnali Pul) – Chisapani, Nepal | 3D Virtual Tour</title>
@@ -19,7 +23,7 @@
 <meta property="og:description" content="Explore Karnali Bridge (कर्णाली पुल), Chisapani Bazar and the Karnali River in Nepal. Walk, drive, fly or ride a boat in this free interactive 3D tour.">
 <meta property="og:url" content="https://karnali-bridge.pages.dev/">
 <meta property="og:locale" content="en_NP">
-<meta property="og:image" content="https://karnali-bridge.pages.dev/preview.jpg">
+<meta property="og:image" content="https://karnali-bridge.pages.dev/preview.jpg?v=87c176fcdbe5">
 <meta property="og:image:width" content="1600">
 <meta property="og:image:height" content="900">
 <meta property="og:image:alt" content="Karnali Bridge between the market and the eastern gravel bar, looking upstream">
@@ -31,7 +35,7 @@
   "name": "Karnali Bridge Walk",
   "url": "https://karnali-bridge.pages.dev/",
   "description": "Explore Karnali Bridge (कर्णाली पुल), Chisapani Bazar and the Karnali River in Nepal. Walk, drive, fly or ride a boat in this free interactive 3D tour.",
-  "image": "https://karnali-bridge.pages.dev/preview.jpg",
+  "image": "https://karnali-bridge.pages.dev/preview.jpg?v=87c176fcdbe5",
   "inLanguage": "en",
   "applicationCategory": "GameApplication",
   "operatingSystem": "Any",
@@ -54,8 +58,8 @@
 <!-- /search -->
 <script type="importmap">{"imports":{"three":"./vendor/three.module.js"}}</script>
 <link rel="modulepreload" href="./vendor/three.module.js">
-<link rel="modulepreload" href="./walk.js?v=school-yard">
-<link rel="stylesheet" href="./style.css?v=phone-layout">
+<link rel="modulepreload" href="./walk.js?v=flight-aa">
+<link rel="stylesheet" href="./style.css?v=mobile-screen">
 <style>
   .about { margin-top: 18px; max-width: 520px; font-size: 14px; line-height: 1.5; }
   .about :lang(ne) { font-family: "Noto Sans Devanagari", sans-serif; }
@@ -81,7 +85,14 @@
     <option value="night">Night</option>
   </select>
   <button id="mobile-options" type="button" aria-expanded="false" hidden>Views</button>
+  <button id="fullscreen" type="button" title="Enter fullscreen" aria-label="Enter fullscreen" aria-pressed="false" hidden>
+    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <path d="M9 4H4v5m11-5h5v5M4 15v5h5m11-5v5h-5"/>
+      <path d="M4 9h5V4m6 0v5h5M4 15h5v5m6 0v-5h5"/>
+    </svg>
+  </button>
 </header>
+<div id="screen-message" role="status" hidden></div>
 <main id="intro">
   <p class="eyebrow">A WALK ACROSS THE KARNALI RIVER</p>
   <h1>Karnali <br>Bridge</h1>
@@ -117,7 +128,7 @@
     <p>Terrain and imagery are built from open data: Copernicus Sentinel, Mapzen elevation, Copernicus DEM and OpenStreetMap.</p>
   </details>
 </main>
-<aside id="route" aria-label="Bridge viewpoints" hidden>
+<aside id="route" aria-label="Bridge viewpoints and greetings" hidden>
   <div class="route-title"><span>BRIDGE ROUTE</span><span id="distance">0 / 500 m</span></div>
   <div class="track"><i id="position"></i></div>
   <div class="stops">
@@ -129,6 +140,9 @@
   <div class="stops approach-stops">
     <button data-stop="7">West highway</button><button data-stop="8">East highway</button>
   </div>
+  <label class="approach-stops" id="greeting-option">
+    <input type="checkbox" id="pedestrian-voices" checked> Pedestrian greetings
+  </label>
 </aside>
 <aside id="flight" aria-label="Flight status" hidden>
   <div class="route-title"><span>FLIGHT MODE</span><span id="altitude"></span></div>
@@ -152,6 +166,7 @@
 <aside id="drive-panel" aria-label="Driving status" hidden>
   <div class="route-title"><span>DRIVING</span><span id="drive-speed">0 km/h</span></div>
 </aside>
+<div id="greeting" hidden role="status"><span lang="ne"></span> <span></span></div>
 <div id="reticle" hidden></div>
 <div id="touch" hidden aria-label="Touch movement controls">
   <div class="dial-group">
@@ -179,10 +194,53 @@
     <button id="drive-car" type="button">Drive car</button>
     <button id="board-boat" type="button">Boat ride</button>
     <button id="overview" type="button">Bridge overview</button>
+    <button id="mobile-more" type="button" aria-expanded="false" aria-controls="mobile-settings" hidden>More</button>
+    <div id="mobile-settings" role="group" aria-label="Game settings" hidden></div>
   </div>
 </footer>
 <div id="credits"><a href="https://cloudless.eox.at/">EOxCloudless · Copernicus Sentinel 2024</a> <span>·</span> <a href="https://registry.opendata.aws/terrain-tiles/">Mapzen elevation</a> <span>·</span> <a href="https://doi.org/10.5270/ESA-c5d3d65" title="Produced using Copernicus WorldDEM-30 © DLR e.V. 2010-2014 and © Airbus Defence and Space GmbH 2014-2018 provided under COPERNICUS by the European Union and ESA; all rights reserved.">Copernicus DEM</a> <span>·</span> <a href="https://www.openstreetmap.org/copyright">© OpenStreetMap contributors</a></div>
 <p id="error" role="alert" hidden></p>
+<script type="module">
+  if(matchMedia('(pointer:coarse)').matches){
+    const root=document.documentElement;
+    const button=document.querySelector('#fullscreen');
+    const message=document.querySelector('#screen-message');
+    const request=root.requestFullscreen||root.webkitRequestFullscreen;
+    const exit=document.exitFullscreen||document.webkitExitFullscreen;
+    const installed=matchMedia('(display-mode: standalone)').matches||navigator.standalone;
+    const active=()=>!!(document.fullscreenElement||document.webkitFullscreenElement);
+    let timer;
+    function update(){
+      const full=active();
+      button.hidden=!full&&(installed||matchMedia('(display-mode: fullscreen)').matches);
+      button.setAttribute('aria-pressed',String(full));
+      button.title=full?'Exit fullscreen':'Enter fullscreen';
+      button.setAttribute('aria-label',button.title);
+      message.hidden=true;
+    }
+    document.addEventListener('pointerdown',()=>message.hidden=true);
+    function hint(text){
+      clearTimeout(timer);
+      message.textContent=text;
+      message.hidden=false;
+      timer=setTimeout(()=>message.hidden=true,6000);
+    }
+    button.addEventListener('click',async()=>{
+      if(!request||!exit){
+        hint('For a larger view, add the game to your Home Screen from the browser menu, then open it there.');
+        return;
+      }
+      try{
+        if(active()) await exit.call(document);
+        else await request.call(root,{navigationUI:'hide'});
+      }catch{
+        hint('Fullscreen is unavailable here. Try opening the game directly in your browser.');
+      }
+    });
+    for(const event of ['fullscreenchange','webkitfullscreenchange']) document.addEventListener(event,update);
+    update();
+  }
+</script>
 <script type="module">
   function showStartupError(message) {
     document.querySelector('#start').hidden = true;
@@ -194,7 +252,7 @@
   if (location.protocol === 'file:') {
     showStartupError('Open the game through a local web server. See the README for the launch command.');
   } else {
-    import('./walk.js?v=school-yard').catch(error => {
+    import('./walk.js?v=flight-aa').catch(error => {
       console.error(error);
       const detail = error instanceof Error ? error.message : 'A required game file failed to load.';
       showStartupError(`The 3D scene could not load. ${detail}`);

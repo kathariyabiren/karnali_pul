@@ -1,9 +1,11 @@
 import * as T from 'three';
+import {garment,shirtBody,lowerLeg,textile,hands} from './garments.js';
 import {finish,headlamp,tailLamp} from './surface-detail.js';
 import {roundedPanel as roundedBox,vehicleShell} from './model-geometry.js?v=traffic-glazing';
 
 const cube=new T.BoxGeometry();
 const sphere=new T.SphereGeometry(1,10,7);
+const distantFace=new T.SphereGeometry(1,7,5);
 const tire=new T.CylinderGeometry(.5,.5,1,12);
 tire.rotateZ(Math.PI/2);
 const bicycleTire=new T.TorusGeometry(.325,.019,6,32);
@@ -36,7 +38,17 @@ for(let i=0;i<headVertices.count;i++){
   faceTones.push(tone,tone-front*lips*.19,tone-front*lips*.15);
 }
 headShape.setAttribute('color',new T.Float32BufferAttribute(faceTones,3));
-headShape.computeVertexNormals();
+// These untextured surfaces need a continuous ring. Recomputing normals
+// on separate longitude endpoints gave the forehead two lighting values.
+function closeRings(shape,seamStart,rowSize=Infinity){
+  const index=shape.index;
+  for(let i=0;i<index.count;i++){
+    const vertex=index.getX(i);
+    if(vertex%rowSize>=seamStart) index.setX(i,vertex-seamStart);
+  }
+  shape.computeVertexNormals();
+}
+closeRings(headShape,52*faceRings.length);
 // Pigment follows the lips, nose and jaw, so expressions stay attached
 // to the sculpted head even when the walker turns to look around.
 const stubbleHead=headShape.clone();
@@ -50,15 +62,18 @@ for(let i=0;i<headVertices.count;i++){
 }
 const faceMaterials=new Map();
 // Trim a cap to the hairline, with more coverage at the temples and nape.
-const hairCap=new T.SphereGeometry(1,20,9,0,Math.PI*2,0,Math.PI/2);
+const hairSegments=28;
+const hairCap=new T.SphereGeometry(1,hairSegments,10,0,Math.PI*2,0,Math.PI/2);
 const capVertices=hairCap.attributes.position;
 for(let i=0;i<capVertices.count;i++){
   const x=capVertices.getX(i),z=capVertices.getZ(i),theta=Math.atan2(x,z);
   const arc=Math.acos(T.MathUtils.clamp(capVertices.getY(i),0,1));
-  const pitch=arc*(1.10-.44*Math.cos(theta)+.034*Math.sin(3*theta));
-  capVertices.setXYZ(i,Math.sin(theta)*Math.sin(pitch),Math.cos(pitch),Math.cos(theta)*Math.sin(pitch));
+  // Roll the final ring inside the skull to close the open hairline.
+  const pitch=Math.min(arc*10/9,Math.PI/2)*(1.10-.44*Math.cos(theta)+.034*Math.sin(3*theta));
+  const radius=arc>1.5?.75:1;
+  capVertices.setXYZ(i,radius*Math.sin(theta)*Math.sin(pitch),radius*Math.cos(pitch),radius*Math.cos(theta)*Math.sin(pitch));
 }
-hairCap.computeVertexNormals();
+closeRings(hairCap,hairSegments,hairSegments+1);
 // Flatten the sole and taper the heel while retaining a rounded toe.
 const shoeShape=roundForm.clone();
 const shoeVertices=shoeShape.attributes.position;
@@ -68,19 +83,14 @@ for(let i=0;i<shoeVertices.count;i++){
     Math.max(-1,y*1.52-.25-.59*z),z);
 }
 shoeShape.computeVertexNormals();
-const torso=new T.LatheGeometry([
-  [.29,-.50],[.43,-.43],[.45,-.19],[.47,.04],[.49,.22],[.46,.35],[.32,.46],[.16,.50],[0,.50]
+const cuff=new T.CylinderGeometry(.51,.48,1,12);
+const forearmShape=new T.LatheGeometry([
+  [.31,-.5],[.32,-.39],[.39,-.12],[.49,.17],[.46,.39],[.29,.5],[0,.52]
 ].map(([r,y])=>new T.Vector2(r,y)),12);
-const shirtVertices=torso.attributes.position;
-for(let i=0;i<shirtVertices.count;i++){
-  const x=shirtVertices.getX(i),y=shirtVertices.getY(i),z=shirtVertices.getZ(i);
-  const fold=.017*Math.sin(23*x+9*y)*Math.max(0,.34-y);
-  shirtVertices.setXYZ(i,x*(1+fold),y+fold,z*(1+fold*2));
-}
-torso.computeVertexNormals();
-const sleeve=new T.LatheGeometry([
-  [0,-.50],[.26,-.48],[.38,-.34],[.45,-.10],[.50,.21],[.42,.40],[.24,.48],[0,.50]
-].map(([r,y])=>new T.Vector2(r,y)),10);
+const sleeve=garment([
+  [.33,-.50],[.41,-.46],[.41,-.39],[.44,-.34],[.43,-.29],[.47,-.17],
+  [.48,.05],[.5,.19],[.47,.32],[.41,.4],[.21,.48],[0,.5]
+],12,(a,y)=>[1+.025*Math.sin(5*a+6*y),.009*Math.sin(3*a),1]);
 const trouserShape=new T.LatheGeometry([
   [0,-.5],[.28,-.5],[.31,-.40],[.31,-.23],[.38,-.07],[.39,.05],[.46,.25],[.50,.42],[.33,.50],[0,.50]
 ].map(([r,y])=>new T.Vector2(r,y)),10);
@@ -171,13 +181,14 @@ topiMap.generateMipmaps=true;
 topiMap.needsUpdate=true;
 const topiMaterial=new T.MeshStandardMaterial({map:topiMap,roughness:.94});
 
-function piece(parent,color,x,y,z,w,h,d,geometry=cube){
-  const cloth=parent.name==='Detailed person'&&[torso,skirt,skirtHem,waistSash].includes(geometry);
-  const key=cloth?'fabric:'+color:color;
+function piece(parent,color,x,y,z,w,h,d,geometry=cube,pattern=null){
+  const cloth=parent.name==='Detailed person'&&[shirtBody,skirt,skirtHem,waistSash,dauraSkirt].includes(geometry);
+  const key=pattern?pattern+':'+color:cloth?'fabric:'+color:color;
   let material=materials.get(key);
   if(!material){
     material=new T.MeshStandardMaterial({color,roughness:.76});
-    if(cloth) finish(material,'cloth',true);
+    if(pattern) material.map=textile(pattern);
+    if(cloth||pattern) finish(material,'cloth',true);
     materials.set(key,material);
   }
   const mesh=new T.Mesh(geometry,material);
@@ -190,15 +201,10 @@ function piece(parent,color,x,y,z,w,h,d,geometry=cube){
 }
 
 function skirtProfile(rows){
-  const geometry=new T.LatheGeometry(rows.map(([radius,y])=>new T.Vector2(radius,y)),32);
-  const positions=geometry.attributes.position;
-  for(let i=0;i<positions.count;i++){
-    const x=positions.getX(i),y=positions.getY(i),z=positions.getZ(i);
-    const pleat=1+Math.cos(Math.atan2(x,z)*12)*.041*(1-y);
-    positions.setXYZ(i,x*pleat,y,z*pleat*.84);
-  }
-  geometry.computeVertexNormals();
-  return geometry;
+  return garment(rows,48,(angle,y)=>{
+    const pleats=(.054*Math.cos(angle*12)+.022*Math.sin(angle*7))*(1-y);
+    return [1+pleats,.004*Math.sin(angle*5)*(1-y),.84];
+  });
 }
 const dauraSkirt=skirtProfile([[.186,.67],[.182,.72],[.159,.88],[.147,.99]]);
 const dauraHem=skirtProfile([[.188,.675],[.185,.696]]);
@@ -206,7 +212,11 @@ const skirt=skirtProfile([[.252,.105],[.257,.15],[.247,.31],[.216,.58],[.17,.80]
 const skirtHem=skirtProfile([[.255,.112],[.260,.151],[.258,.179]]);
 const waistSash=skirtProfile([[.160,.887],[.154,.936],[.150,.966]]);
 
-const suruwalLeg=new T.CylinderGeometry(.5,.31,1,10);
+const distantSuruwal=new T.CylinderGeometry(.5,.31,1,10);
+const suruwalLeg=garment([
+  [.32,-.5],[.37,-.46],[.36,-.42],[.43,-.38],[.37,-.34],[.42,-.22],
+  [.39,-.07],[.44,.03],[.42,.1],[.49,.26],[.52,.44],[.45,.5]
+],12,(a,y)=>[1+.05*Math.sin(4*a+3*y),.012*Math.cos(a*3),1]);
 const dauraColors=[
   [0xd8c9b6,0xb7b0a0,0x958376],
   [0xb3bdc1,0xddd8c6,0x788e96],
@@ -215,14 +225,22 @@ const dauraColors=[
 
 function sariDrape(from,to){
   const rows=[
-    [.114,.923,.115,.094],[.032,1.079,.130,.119],[-.069,1.236,.132,.132],
-    [-.126,1.386,.085,.129],[-.125,1.417,-.039,.132],[-.127,1.355,-.119,.133],
+    [.114,.923,.129,.094],[.032,1.079,.143,.119],[-.069,1.236,.141,.132],
+    [-.126,1.386,.110,.129],[-.125,1.417,-.039,.132],[-.127,1.355,-.119,.133],
     [-.143,1.140,-.134,.125],[-.162,.855,-.124,.145]
   ];
-  const positions=[];
-  for(const [x,y,z,width] of rows) positions.push(x+width*from,y,z,x+width*to,y,z);
-  const faces=[];
-  for(let i=0;i<rows.length*2-2;i+=2) faces.push(i,i+1,i+2,i+1,i+3,i+2);
+  const positions=[],faces=[];
+  const steps=from<0&&to>0?10:2;
+  rows.forEach(([x,y,z,width],i)=>{
+    for(let j=0;j<=steps;j++){
+      const u=T.MathUtils.lerp(from,to,j/steps);
+      const fold=.009*Math.cos(16*u+i*.32)+.005*Math.sin(30*u);
+      positions.push(x+width*u,y+(i===3||i===4?fold:0),z+(i<4?fold:-fold));
+      if(!i||!j) continue;
+      const k=i*(steps+1)+j,l=k-steps-1;
+      faces.push(l-1,l,k-1,l,k,k-1);
+    }
+  });
   const geometry=new T.BufferGeometry();
   geometry.setAttribute('position',new T.Float32BufferAttribute(positions,3));
   geometry.setIndex(faces);
@@ -235,7 +253,7 @@ const clothMaterials=new Map();
 
 function addSariCloth(person,geometry,color){
   if(!clothMaterials.has(color)){
-    clothMaterials.set(color,new T.MeshStandardMaterial({color,roughness:.9,side:T.DoubleSide}));
+    clothMaterials.set(color,finish(new T.MeshStandardMaterial({color,roughness:.9,side:T.DoubleSide}),'cloth',true));
   }
   const cloth=new T.Mesh(geometry,clothMaterials.get(color));
   cloth.castShadow=true;
@@ -285,20 +303,24 @@ function makePerson(index,{woman=false,helmet=false,detailed=false,topi=false,ou
   const hair=[0x241f1c,0x352922,0x292523,0x493b31][index%4];
   const shoulder=woman?.158:.17;
   const clothing=detailed?roundedBox:cube;
-  const face=detailed?roundForm:sphere;
+  const face=detailed?roundForm:distantFace;
   person.name=detailed?'Detailed person':'Simple person';
   person.userData.outfit=outfit;
-  piece(person,shirt,0,tunic?1.105:1.17,0,woman?.342:.369,tunic?.61:.48,.246,detailed?torso:distantTorso);
+  const pattern=daura?'daura':tunic?'tunic':outfit?'brocade':['plain','check','stripe'][style];
+  piece(person,shirt,0,tunic?1.105:outfit?1.183:1.17,0,woman?.351:.38,tunic?.61:outfit?.454:.48,.246,
+    detailed?shirtBody:distantTorso,detailed?pattern:null);
   if(daura){
     piece(person,shirt,0,0,0,1,1,1,dauraSkirt);
     piece(person,shirt,0,1.398,0,.103,.055,.100,clothing);
-    piece(person,border,.095,1.14,.117,.016,.47,.025,roundedBox).rotation.z=.32;
-    for(const [x,y] of [[.137,1.21],[.168,1.001]]){
-      piece(person,border,x,y,.122,.064,.014,.021,roundedBox);
+    if(!detailed){
+      piece(person,border,.095,1.14,.117,.016,.47,.025,roundedBox).rotation.z=.32;
+      for(const [x,y] of [[.137,1.21],[.168,1.001]]){
+        piece(person,border,x,y,.122,.064,.014,.021,roundedBox);
+      }
     }
     piece(person,border,0,0,0,1,1,1,dauraHem);
   }else if(outfit){
-    piece(person,wrap,0,0,0,1,1,1,skirt);
+    piece(person,wrap,0,0,0,1,1,1,skirt,detailed?'brocade':null);
     piece(person,border,0,0,0,1,1,1,skirtHem);
     if(sari){
       addSariCloth(person,sariCloth,wrap);
@@ -308,7 +330,10 @@ function makePerson(index,{woman=false,helmet=false,detailed=false,topi=false,ou
       piece(person,0x593537,.013,1.197,.108,.026,.35,.025,roundedBox).rotation.z=-.48;
       piece(person,0x593537,.081,1.132,.121,.078,.024,.022,roundedBox);
     }
-  }else piece(person,tunic?shirt:pants,0,.89,0,.308,.21,.218,detailed?torso:distantTorso);
+  }else if(!tunic||!detailed){
+    piece(person,tunic?shirt:pants,0,.89,0,.342,.235,.233,distantTorso);
+    if(detailed) piece(person,0x443431,0,.915,0,.328,.026,.229,cuff);
+  }
   if(tunic&&style===0){
     const scarf=scarves[Math.floor(index/5)%scarves.length];
     piece(person,scarf,-.105,1.165,.115,.092,.46,.028,clothing).rotation.z=-.12;
@@ -337,16 +362,16 @@ function makePerson(index,{woman=false,helmet=false,detailed=false,topi=false,ou
   if(topi&&!woman&&!helmet){
     const hat=new T.Mesh(topiGeometry,topiMaterial);
     hat.name='Dhaka topi';
-    hat.position.set(0,1.684,.013);
+    hat.position.set(0,1.664,.013);
     hat.castShadow=true;
     person.add(hat);
   }
   if(woman&&!helmet){
-    piece(person,hair,0,1.51,-.045,.098,.112,.078,sphere);
+    piece(person,hair,0,1.51,-.045,.098,.112,.078,detailed?sphere:distantFace);
     if(style===0){
-      piece(person,hair,0,1.545,-.124,.064,.064,.061,sphere);
+      piece(person,hair,0,1.545,-.124,.064,.064,.061,detailed?sphere:distantFace);
     }else if(style===1){
-      piece(person,hair,.022,1.365,-.109,.035,.161,.032,sphere).rotation.z=.16;
+      piece(person,hair,.022,1.365,-.109,.035,.161,.032,detailed?sphere:distantFace).rotation.z=.16;
     }
   }
   if(detailed){
@@ -382,7 +407,6 @@ function makePerson(index,{woman=false,helmet=false,detailed=false,topi=false,ou
       collar.rotation.z=-side*.56;
       collar.rotation.x=-.43;
     }
-    if(!tunic) piece(person,shirt,0,1.172,.117,.015,.28,.008,roundedBox);
   }
   if(!mounted&&!helmet){
     const build=.92+.035*((index*7)%6);
@@ -392,17 +416,30 @@ function makePerson(index,{woman=false,helmet=false,detailed=false,topi=false,ou
   for(const side of [-1,1]){
     const arm=new T.Group();
     arm.position.set(side*shoulder,1.35,0);
-    if(!mounted) arm.rotation.z=side*.066;
+    const carrying=carryBag&&side===(index%2?1:-1);
+    if(!mounted) arm.rotation.z=side*(carrying?.205:outfit?.15:.094);
     person.add(arm);
     let elbow=null;
     if(detailed||mounted){
-      piece(arm,shirt,0,-.112,0,.121,.29,.129,sleeve);
+      const longSleeve=detailed&&(daura||(!outfit&&style===1));
+      const weave=detailed&&!outfit&&(style===1||style===2)?pattern+'-sleeve':null;
+      piece(arm,shirt,0,-.104,0,.121,.314,.129,sleeve,weave);
+      if(detailed&&!longSleeve) piece(arm,shirt,0,-.196,0,.104,.031,.111,cuff);
       elbow=new T.Group();
       elbow.position.y=-.24;
       elbow.rotation.x=-.12;
       arm.add(elbow);
-      piece(elbow,skin,0,-.103,0,.075,.228,.082,sleeve);
-      piece(elbow,skin,0,-.244,.006,.031,.061,.026,face);
+      piece(elbow,longSleeve?shirt:skin,0,-.101,0,longSleeve?.108:.085,.254,longSleeve?.116:.091,forearmShape,longSleeve?weave:null);
+      if(longSleeve) piece(elbow,shirt,0,-.198,0,.084,.046,.089,cuff);
+      if(detailed){
+        const grip=mounted||carrying;
+        const hand=piece(elbow,skin,0,-.217,0,1,1,1,hands[(grip?2:0)+(side>0?1:0)]);
+        hand.name=grip?'Gripping hand':'Relaxed hand';
+        if(mounted){
+          hand.position.y=-.18;
+          hand.rotation.y=side*Math.PI/2;
+        }else hand.rotation.x=carrying?0:-.09;
+      }else piece(elbow,skin,0,-.244,.006,.031,.061,.026,face);
     }else{
       if(outfit&&!daura){
         piece(arm,shirt,0,-.074,0,.10,.18,.102,clothing);
@@ -415,18 +452,24 @@ function makePerson(index,{woman=false,helmet=false,detailed=false,topi=false,ou
     leg.position.set(side*.087,.84,0);
     person.add(leg);
     let knee=null;
-    if(daura) piece(leg,wrap,0,-.37,0,.151,.74,.165,suruwalLeg);
+    if(daura) piece(leg,wrap,0,-.37,0,.151,.74,.165,detailed?suruwalLeg:distantSuruwal);
     else if(outfit) piece(leg,skin,0,-.681,0,.086,.20,.098,clothing);
     else if(detailed||mounted){
       knee=new T.Group();
       knee.position.y=-.38;
       leg.add(knee);
-      piece(leg,pants,0,-.19,0,.157,.42,.176,trouserShape);
-      piece(knee,pants,0,-.17,0,.131,.40,.145,trouserShape);
+      piece(leg,pants,0,-.19,0,.173,.45,.186,trouserShape);
+      piece(knee,pants,0,-.17,0,.151,.408,.161,detailed?lowerLeg:trouserShape);
     }else piece(leg,pants,0,-.37,0,.139,.74,.15,distantTrouser);
     piece(knee??leg,0x302d2a,0,knee?-.40:-.78,.044,detailed?.067:.142,detailed?.060:.11,detailed?.139:.24,detailed?shoeShape:clothing);
-    const bag=carryBag&&side===(index%2?1:-1)?shoppingBag(index,arm,side):null;
-    if(bag&&elbow){elbow.add(bag);bag.position.y=-.27;}
+    const bag=carrying?shoppingBag(index,arm,side):null;
+    if(bag&&elbow){
+      elbow.add(bag);
+      bag.position.set(-side*.021,-.31,0);
+      bag.rotation.z=-arm.rotation.z;
+      bag.children[1].position.z=-.015;
+      bag.children[2].position.z=.015;
+    }
     limbs.push({arm,elbow,leg,knee,side,bag});
   }
   return {model:person,limbs,head};
@@ -553,19 +596,19 @@ function makeRowingStroke(rider,seat){
   const innerGrip=new T.Vector3();
   const elbow=new T.Vector3();
   const elbowPlane=new T.Vector3();
-  const shaft=piece(rider.model,0x87725b,0,0,0,.033,1,.033,suruwalLeg);
+  const shaft=piece(rider.model,0x87725b,0,0,0,.033,1,.033,frameTube);
   shaft.name='Paddle shaft';
   const blade=piece(rider.model,0xbd7932,0,0,0,.143,1,.029,roundedBox);
   blade.name='Paddle blade';
   const handle=piece(rider.model,0x44362a,0,0,0,.105,.035,.036,roundedBox);
   const arms=rider.limbs.map(({arm,side})=>{
-    const [sleeve,skin]=arm.children;
-    const upper=new T.Mesh(roundedBox,sleeve.material);
-    const forearm=new T.Mesh(roundedBox,sleeve.material);
-    const hand=new T.Mesh(sphere,skin.material);
+    const [shirt,skin]=arm.children;
+    const upper=new T.Mesh(sleeve,shirt.material);
+    const forearm=new T.Mesh(forearmShape,skin.material);
+    const hand=new T.Mesh(hands[side>0?3:2],skin.material);
     upper.scale.set(.105,1,.103);
     forearm.scale.set(.086,1,.087);
-    hand.scale.set(.045,.048,.043);
+    hand.castShadow=hand.receiveShadow=true;
     hand.name='Paddle grip hand';
     upper.castShadow=forearm.castShadow=true;
     rider.model.remove(arm);
@@ -607,10 +650,14 @@ function makeRowingStroke(rider,seat){
       const reach=shoulder.distanceTo(grip);
       const bend=Math.sqrt(Math.max(.002,.25**2-(reach*.5)**2));
       elbow.copy(shoulder).lerp(grip,.5).addScaledVector(elbowPlane,bend);
-      segment(upper,shoulder,elbow);
-      segment(forearm,elbow,grip);
-      hand.position.copy(grip);
+      segment(upper,elbow,shoulder);
+      // The palm runs along -Y and the fingers wrap around the local Z axis.
+      // Anchor that axis to the shaft and run the forearm to the wrist.
       hand.quaternion.copy(shaft.quaternion);
+      if(side===outside) hand.rotateX(-Math.PI/2);
+      else hand.rotateY(side*Math.PI/2);
+      hand.position.set(side*.022,.083,0).applyQuaternion(hand.quaternion).add(grip);
+      segment(forearm,hand.position,elbow);
     }
   };
 }
@@ -943,10 +990,17 @@ function addContact(model,width,length){
 // Keep the animation hierarchy, but submit repeated opaque parts together.
 // Only these shared shapes with the plain piece() finish are interchangeable.
 function batchActivity(scene,group){
-  const shapes=new Set([cube,sphere,tire,roundForm,roundedBox,distantTorso,distantSleeve,
-    distantTrouser,frameTube,suruwalLeg,bicycleRim,bicycleTire,roadTire,motorTire,rimLip,wheelDisc,wheelArch,taperedLeg]);
+  const shapes=new Set([...hands,cuff,forearmShape,lowerLeg,cube,sphere,distantFace,tire,roundForm,roundedBox,distantTorso,distantSleeve,
+    skirt,skirtHem,waistSash,dauraSkirt,dauraHem,hairCap,sleeve,trouserShape,shoeShape,
+    distantTrouser,frameTube,suruwalLeg,distantSuruwal,bicycleRim,bicycleTire,roadTire,motorTire,rimLip,wheelDisc,wheelArch,taperedLeg]);
   const paint=new T.MeshStandardMaterial({roughness:.76});
   const batches=new Map(),parts=new WeakMap();
+  // Hierarchies animate continuously, but only a model swap, arrival or
+  // departure changes which pieces and colours belong in the buffers.
+  let changed=true;
+  const invalidate=()=>{changed=true;};
+  group.addEventListener('childadded',invalidate);
+  group.addEventListener('childremoved',invalidate);
   function collect(model){
     const list=[];
     model.traverse(part=>{
@@ -967,8 +1021,11 @@ function batchActivity(scene,group){
   }
   // Run once after world matrices are up to date, before either camera renders.
   return ()=>{
-    for(const model of group.children){
-      for(const {part,batch} of parts.get(model)??collect(model)) batch.items.push(part);
+    if(changed){
+      for(const batch of batches.values()) batch.items.length=0;
+      for(const model of group.children){
+        for(const {part,batch} of parts.get(model)??collect(model)) batch.items.push(part);
+      }
     }
     for(const [shape,batch] of batches){
       const {items}=batch;
@@ -989,12 +1046,13 @@ function batchActivity(scene,group){
       if(!mesh.visible) continue;
       for(let i=0;i<items.length;i++){
         mesh.setMatrixAt(i,items[i].matrixWorld);
-        mesh.setColorAt(i,items[i].material.color);
+        if(changed) mesh.setColorAt(i,items[i].material.color);
       }
-      mesh.instanceMatrix.needsUpdate=mesh.instanceColor.needsUpdate=true;
+      if(changed) mesh.instanceColor.needsUpdate=true;
+      mesh.instanceMatrix.needsUpdate=true;
       mesh.computeBoundingSphere();
-      items.length=0;
     }
+    changed=false;
   };
 }
 
@@ -1358,7 +1416,7 @@ export function createBazarActivity({scene,roadPose,trafficRoute,bridgeLength,bo
     },
     setDensity:populate,
     refreshParts,
-    update(seconds,camera,vehicleSounds,rear){
+    update(seconds,camera,vehicleSounds,rear,encounter){
       mirrorsActive=!!rear;
       if(rear){
         rear.updateMatrixWorld();
@@ -1481,6 +1539,7 @@ export function createBazarActivity({scene,roadPose,trafficRoute,bridgeLength,bo
         }
         const person=showPerson(walker,visible,camera);
         if(!person) continue;
+        if(encounter?.(walker)) walker.greetedAt=seconds;
         applyPose(person.model,walker.pose,walker.direction);
         const phase=seconds*(6.1+walker.pace*.87)+walker.index*1.3;
         const swing=Math.sin(phase);
@@ -1488,6 +1547,13 @@ export function createBazarActivity({scene,roadPose,trafficRoute,bridgeLength,bo
         person.model.rotation.y+=.047*swing;
         person.head.rotation.y=.19*Math.sin(seconds*.83+walker.index)-.047*swing;
         person.head.rotation.x=.043+.021*Math.cos(phase*2);
+        const greetingAge=seconds-walker.greetedAt;
+        if(greetingAge>0&&greetingAge<1.5){
+          const bearing=Math.atan2(camera.position.x-walker.pose.x,camera.position.z-walker.pose.z);
+          const turn=Math.sin(bearing-person.model.rotation.y);
+          person.head.rotation.y+=.78*turn*Math.sin(Math.PI*greetingAge/1.5);
+          person.head.rotation.x+=.23*Math.sin(Math.PI*Math.min(1,greetingAge/.65));
+        }
         for(const limb of person.limbs){
           limb.leg.rotation.x=limb.side*swing*(walker.outfit?.19:.35);
           if(limb.knee) limb.knee.rotation.x=.56*Math.max(0,limb.side*Math.cos(phase));

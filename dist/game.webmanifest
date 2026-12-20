@@ -1,0 +1,8 @@
+{
+  "name": "Karnali Bridge Walk",
+  "short_name": "Karnali",
+  "start_url": "./",
+  "display": "standalone",
+  "background_color": "#182d31",
+  "theme_color": "#142827"
+}

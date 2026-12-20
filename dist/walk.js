@@ -1,22 +1,23 @@
 import {flightFilter} from './antialias.js';
 import {buildTransmission} from './transmission.js?v=satin-steel';
-import {finish,headlamp,tailLamp} from './surface-detail.js';
+import {detailField,finish,headlamp,tailLamp} from './surface-detail.js';
 import * as T from 'three';
 import {addGroundTiles} from './ground-tiles.js';
 import {canalTerrainOffsets,canalTerrainRows,canalTerrainSpacing,canalTerrainStart} from './map/canal-elevation.js';
 import {createDrive} from './drive.js?v=cockpit';
+import {createGreetings} from './greetings.js?v=namaste';
 import {createSceneAudio} from './scene-audio.js?v=first-person-drive';
 import {createTouchDial} from './touch-dial.js?v=move-and-look';
-import {monitorMobileQuality} from './mobile-quality.js';
-import {addCloudShadows,addTerrainDetail,cloudShadowSource,createSkyMaterial} from './landscape.js?v=school-yard';
-import {addVegetation} from './vegetation.js?v=stable-flight';
+import {monitorQuality} from './mobile-quality.js?v=frame-budget';
+import {addCloudShadows,addTerrainDetail,cloudShadowSource,createSkyMaterial} from './landscape.js?v=graded-wing';
+import {addVegetation} from './vegetation.js?v=canopy-lod';
 import {createBoat,raftLength,raftWidth} from './boat.js?v=valley-detail';
 import {createBoat as createMotorboat} from './motorboat.js?v=valley-detail';
 import {addPavementDetail,buildApproaches,setPavementUV} from './approaches.js?v=stair-landing';
-import {createBazarActivity} from './bazar-activity.js?v=road-wheels';
+import {createBazarActivity} from './bazar-activity.js?v=garments';
 import {buildChisapani} from './town.js?v=school-yard';
 import {addTelecomTower,inMastYard} from './telecom.js';
-import {createIrrigationIntake} from './irrigation.js?v=stair-landing';
+import {createIrrigationIntake} from './irrigation.js?v=graded-wing';
 
 const $ = selector => document.querySelector(selector);
 const scene = new T.Scene();
@@ -324,6 +325,7 @@ const trussSection={
 };
 const acrossDeck=new T.Vector3(0,0,1);
 const alongDeckAxis=new T.Vector3(1,0,0);
+const reflectedBeams=[];
 function sectionBeam(surface,a,b,[depth,width,flange,web]){
   const start=new T.Vector3(...a),end=new T.Vector3(...b);
   const axis=end.clone().sub(start);
@@ -335,6 +337,9 @@ function sectionBeam(surface,a,b,[depth,width,flange,web]){
   // For horizontal cross beams, the web depth is vertical.
   const rotation=new T.Quaternion().setFromRotationMatrix(new T.Matrix4().makeBasis(normal,axis,across));
   const center=start.lerp(end,.5);
+  // The reflected web and both flanges occupy less than a pixel at
+  // typical flight distances. Keep their combined silhouette in one box.
+  reflectedBeams.push(new T.Matrix4().compose(center,rotation,new T.Vector3(depth,length,width)));
   piece(cube,surface,...center,depth-2*flange,length,web,rotation);
   for(const side of [-1,1]){
     const flangeCenter=center.clone().addScaledVector(normal,side*(depth-flange)/2);
@@ -442,6 +447,65 @@ const topChord=-.48, bottomChord=topChord-3;
 function alongDeck(surface,x,next,z,offset,width,round=false){
   beam(surface,[x,deckSurface(x,z)+offset,z],[next,deckSurface(next,z)+offset,z],width,round);
 }
+// Photo-based spacing. Resolve the heads in the steel finish instead of
+// rendering thousands of tiny, overlapping meshes at grazing angles.
+function rivetedSteel(kind){
+  const paint=finish(material(kind==='splice'?0xafc298:0xb7c99e,{metalness:.19,roughness:.67}),'paint');
+  const coat=paint.onBeforeCompile;
+  paint.customProgramCacheKey=()=>'tower-rivets-'+kind;
+  paint.onBeforeCompile=shader=>{
+    coat(shader);
+    const leg=kind==='leg',beam=kind==='beam';
+    const frame=leg?'panelFrame':beam
+      ?'vec3(position.z*length(instanceMatrix[2].xyz),position.y*length(instanceMatrix[1].xyz),length(instanceMatrix[2].xyz)*.5)'
+      :'vec3(position.x*length(instanceMatrix[0].xyz),position.z*length(instanceMatrix[2].xyz),length(instanceMatrix[0].xyz)*.5)';
+    shader.vertexShader=(leg?'attribute vec3 panelFrame;\n':'')+'varying vec3 panel;\n'+shader.vertexShader.replace(
+      '#include <begin_vertex>', '#include <begin_vertex>\n panel='+frame+';');
+    shader.fragmentShader='varying vec3 panel;\n'+shader.fragmentShader.replace('#include <color_fragment>',`
+      #include <color_fragment>
+      float u=panel.x, v=panel.y;
+      float edge=panel.z-abs(u);
+      vec2 pixel=max(fwidth(panel.xy),vec2(.0001));
+      float pitch=.088;
+      ${leg?`
+      // Four staggered centre lines and two lines at each outside edge.
+      float joint=min(abs(u)-.176,edge-.176);
+      float strip=1.-smoothstep(-pixel.x,pixel.x,joint);
+      float seam=1.-smoothstep(.002,.006+pixel.x,abs(joint));
+      diffuseColor.rgb*=1.-.055*strip-.22*seam*min(1.,.014/pixel.x);
+      float column=abs(u)<.3?u:edge;
+      vec2 grid=vec2(column,v)/pitch;
+      grid.y+=.5*mod(floor(grid.x),2.);
+      float mask=strip;
+      // Short oxidation trails below occasional fasteners.
+      float drop=mod(4.5-v,20.);
+      float stain=exp(-abs(u-.135)*36.-drop*1.35);
+      diffuseColor.rgb*=mix(vec3(1.),vec3(1.02,.70,.46),stain);
+      `:beam?`
+      float joint=abs(u)-(panel.z-.21);
+      bool ends=abs(joint)<.155;
+      vec2 grid=vec2(ends?joint:u,v)/pitch;
+      float mask=ends?1.:1.-smoothstep(.085,.085+pixel.y,abs(v));
+      diffuseColor.rgb*=1.-.07*mask;
+      `:`
+      // Six closely spaced courses across the projecting splice plates.
+      vec2 grid=vec2(u/pitch,v/.09);
+      float mask=1.-smoothstep(.255,.27,abs(v));
+      `}
+      vec2 footprint=pixel/pitch;
+      float span=max(footprint.x,footprint.y);
+      vec2 local=fract(grid)-.5;
+      float aa=clamp(.48*span,.018,.45);
+      float stud=1.-smoothstep(.255-aa,.265+aa,length(local));
+      float relief=clamp(local.y*2.8-local.x*1.4-.35,-.74,.52);
+      float resolved=1.-smoothstep(.34,1.05,span);
+      diffuseColor.rgb*=1.+mask*mix(-.062,stud*relief,resolved);
+    `);
+  };
+  return paint;
+}
+const legPaint=rivetedSteel('leg'),bandPaint=rivetedSteel('splice'),beamPaint=rivetedSteel('beam');
+
 function taperedBox(stations,side,surface=steel,closeBase=true){
   const points=[], indices=[];
   for(const [height,center,length,width] of stations){
@@ -464,6 +528,19 @@ function taperedBox(stations,side,surface=steel,closeBase=true){
   const faces=geometry.toNonIndexed();
   geometry.dispose();
   faces.computeVertexNormals();
+  if(surface===legPaint){
+    // Work in metres on each face. Interpolate the half-width separately
+    // so the outside rows follow the changing taper without stretching.
+    const frame=[];
+    for(let i=0;i<indices.length;i++){
+      const vertex=indices[i];
+      const [height,center,length,width]=stations[Math.floor(vertex/4)];
+      const end=Math.abs(faces.attributes.normal.getX(i))>.5;
+      const offset=end?points[vertex*3+2]-side*center:points[vertex*3];
+      frame.push(offset,height,(end?width:length)/2);
+    }
+    faces.setAttribute('panelFrame',new T.Float32BufferAttribute(frame,3));
+  }
   const mesh=new T.Mesh(faces,surface);
   mesh.castShadow=mesh.receiveShadow=true;
   bridge.add(mesh);
@@ -498,11 +575,12 @@ function undersideSpliceMaterial(){
   return material(0xffffff,{map,roughness:.82,metalness:.12});
 }
 const undersideSplice=undersideSpliceMaterial();
-function addTowerSplice(center,horizontal,normal,width,finish=towerSplice){
+function addTowerSplice(center,horizontal,normal,width,finish=bandPaint){
   const across=new T.Vector3().crossVectors(horizontal,normal);
   const rotation=new T.Quaternion().setFromRotationMatrix(new T.Matrix4().makeBasis(horizontal,normal,across));
   const plate=center.clone().addScaledVector(normal,.010);
-  piece(cube,finish,plate.x,plate.y,plate.z,width,.030,.61,rotation);
+  piece(cube,finish,plate.x,plate.y,plate.z,width,.030,finish===bandPaint?.54:.61,rotation);
+  if(finish===bandPaint) return;
   const columns=Math.max(2,Math.round(width/.24));
   for(const row of [-.22,-.09,.09,.22]){
     for(let column=0;column<columns;column++){
@@ -584,30 +662,59 @@ function towerHead(stations,side){
     }
   }
 
-  // Photo-scaled service deck and two open, inward-braced trestles.
+  // Roof plan from the overhead view. Local positive u faces away from the road.
   const y=deck+top+.15,center=side*stations.at(-1)[1];
-  const at=(x,h,z)=>[x,y+h,center+z];
-  box(steel,0,y-.08,center,6.12,.16,3.64);
-  box(towerSeam,0,y+.022,center,1.22,.048,1.04);
-  box(towerSplice,0,y+.059,center,1.11,.04,.94);
+  const at=(x,h,u)=>[x,y+h,center+side*u];
+  const channel=trussOffset-Math.abs(center);
+  const inner=channel-slot,outer=channel+slot;
+  const cap=new T.Shape();
+  const roofEnd=3.1;
+  cap.moveTo(-roofEnd,-1.86);
+  for(const end of [1,-1]){
+    const near=end>0?inner:outer,far=end>0?outer:inner;
+    cap.lineTo(end*roofEnd,-end*1.86);
+    cap.lineTo(end*roofEnd,near);
+    cap.lineTo(end*socketDepth,near);
+    cap.lineTo(end*socketDepth,far);
+    cap.lineTo(end*roofEnd,far);
+    cap.lineTo(end*roofEnd,end*1.86);
+  }
+  const roof=new T.ExtrudeGeometry(cap,{depth:.16,bevelEnabled:false});
+  roof.rotateX(Math.PI/2);
+  if(side<0) roof.rotateY(Math.PI);
+  piece(roof,steel,0,y,center,1,1,1);
+  box(towerSeam,...at(.68,.022,1.1),.91,.048,.81);
+  box(towerSplice,...at(.68,.059,1.1),.85,.04,.75);
   for(const sign of [-1,1]){
-    for(const x of [-2.98,-1.49,0,1.49,2.98]){
-      beam(steel,at(x,0,sign*1.74),at(x,1.05,sign*1.74),.052);
+    const u=sign*1.76,lip=channel+sign*(slot+.04);
+    box(towerSplice,...at(0,.04,lip),6.18,.085,.08);
+    for(const x of [-3,-1.5,0,1.5,3]){
+      beam(steel,at(x,0,u),at(x,1.05,u),.052);
     }
     for(const h of [.49,1.04]){
-      beam(steel,at(-3,h,sign*1.74),at(3,h,sign*1.74),.052);
-      beam(steel,at(sign*2.98,h,-1.74),at(sign*2.98,h,1.74),.052);
+      beam(steel,at(-3,h,u),at(3,h,u),.052);
+      beam(steel,at(sign*3,h,1.76),at(sign*3,h,outer+.04),.052);
     }
-    for(const z of [-.56,.56]){
-      const crown=at(sign*2.68,2.78,z);
-      for(const x of [sign*2.84,sign*.84]){
-        box(towerSplice,...at(x,.046,z),.34,.1,.27);
-        beam(steel,at(x,.075,z),crown,.115);
+    beam(steel,at(sign*3,0,outer+.04),at(sign*3,1.05,outer+.04),.052);
+
+    // Photo estimate: short open runners project past the roof at each
+    // upright. The diagonal feet remain on the slab beside the cable slot.
+    const tip=sign*(roofEnd+.35),heel=sign*.68;
+    beam(steel,at(tip,-.08,-1.73),at(tip,-.08,-.25),.16);
+    for(const offset of [-1.62,-.36]){
+      beam(steel,at(sign*roofEnd,-.08,offset),at(tip-sign*.08,-.08,offset),.16);
+      const crown=at(tip,2.78,offset);
+      for(const x of [heel,tip]){
+        box(towerSplice,...at(x,.046,offset),.34,.1,.27);
+        beam(steel,at(x,.075,offset),crown,x===tip?.125:.115);
       }
-      beam(steel,at(sign*2.78,1.14,z),at(sign*1.56,1.14,z),.071);
+      const tieX=T.MathUtils.lerp(heel,tip,(1.14-.075)/(2.78-.075));
+      beam(steel,at(tip,1.14,offset),at(tieX,1.14,offset),.071);
     }
-    box(steel,...at(sign*2.68,2.8,0),.23,.14,1.46);
-    beam(steel,at(sign*2.78,1.14,-.56),at(sign*2.78,1.14,.56),.074);
+    box(steel,...at(tip,2.8,-.99),.23,.14,1.52);
+    for(const h of [.54,1.14]){
+      beam(steel,at(tip,h,-1.62),at(tip,h,-.36),.074);
+    }
   }
 }
 // River photographs show flared plates at alternating Warren nodes.
@@ -690,7 +797,7 @@ for(const side of [-1,1]){
     [120,towerOffset(120),5.80,3.21]
   ];
   const headStart=stations.findIndex(([h])=>h===86);
-  taperedBox(stations.slice(0,headStart+1),side);
+  taperedBox(stations.slice(0,headStart+1),side,legPaint);
   detailTowerLeg(stations,side);
   towerHead(stations.slice(headStart),side);
   let previousStay;
@@ -789,7 +896,25 @@ for(let x=155;x<=175;x+=5){
 }
 for(const [top,bottom,length] of [[91.5,87.0,3.55],[45.7,39.7,3.78]]){
   const height=(top+bottom)/2;
-  box(steel,0,deck+height,0,length,top-bottom,towerOffset(height)*2);
+  // End the beam at the inner faces. Extending to the leg axes exposed
+  // overlapping steel at the 40 m joint, where the depths nearly coincide.
+  const innerFoot=towerOffset(bottom)-(top>80?1.677:1.838);
+  const innerCrown=towerOffset(top)-(top>80?1.662:1.807);
+  const span=2*(innerFoot+.012);
+  const girder=new T.BoxGeometry();
+  const corners=girder.attributes.position;
+  for(let i=0;i<corners.count;i++){
+    if(corners.getY(i)>0) corners.setZ(i,Math.sign(corners.getZ(i))*(innerCrown+.012)/span);
+  }
+  girder.computeVertexNormals();
+  piece(girder,beamPaint,0,deck+height,0,length,top-bottom,span);
+  // The maintenance rail spans the clear opening above each crossbeam.
+  const clear=innerCrown+.04;
+  for(const sign of [-1,1]){
+    const x=sign*(length/2-.16);
+    for(const lift of [.51,1.02]) beam(rail,[x,deck+top+lift,-clear],[x,deck+top+lift,clear],.032,true);
+    for(let i=0;i<=6;i++) box(rail,x,deck+top+.51,clear*(i/3-1),.055,1.02,.055);
+  }
   for(const side of [-1,1]){
     addTowerSplice(new T.Vector3(0,deck+bottom,side*(towerOffset(height)-2.25)),
       new T.Vector3(1,0,0),new T.Vector3(0,-1,0),length-.18,undersideSplice);
@@ -801,20 +926,91 @@ box(steel,0,deck+lowerTie,0,3.55,.46,towerOffset(lowerTie)*2);
 for(const side of [-1,1]){
   beam(steel,[0,deck+upperTie,side*towerOffset(upperTie)],[0,deck+lowerTie,0],.27);
 }
-box(concrete,0,(deck-7)/2,0,8.4,deck-1,19.0);
-box(concrete,0,-2,0,13,4,22);
+// The two rounded noses share one continuous pier under the deck.
+const pierPaint=finish(material(0x696461),'concrete');
+const concreteFinish=pierPaint.onBeforeCompile;
+pierPaint.customProgramCacheKey=()=> 'weathered-pier';
+pierPaint.onBeforeCompile=shader=>{
+  concreteFinish(shader);
+  shader.fragmentShader=shader.fragmentShader.replace('#include <color_fragment>',`
+    #include <color_fragment>
+    float runoff=texture2D(finishField,finishPoint.xz*.14+finishPoint.y*vec2(.0009,.0014)).r-.5;
+    float scour=1.-smoothstep(5.,8.,finishPoint.y+runoff*1.5);
+    diffuseColor.rgb*=1.+runoff*.65+scour*.64;
+  `);
+};
+function buildTowerPier(){
+  const y=deck-4,axis=towerOffset(-4);
+  function roundedSlab(radius,top,depth,surface){
+    const outline=new T.Shape();
+    outline.moveTo(radius,-axis);
+    outline.lineTo(radius,axis);
+    outline.absarc(0,axis,radius,0,Math.PI,false);
+    outline.lineTo(-radius,-axis);
+    outline.absarc(0,-axis,radius,Math.PI,2*Math.PI,false);
+    const solid=new T.ExtrudeGeometry(outline,{depth,bevelEnabled:false,curveSegments:24});
+    solid.rotateX(Math.PI/2);
+    piece(solid,surface,0,top,0,1,1,1);
+  }
+  roundedSlab(5.4,0,4,concrete);
+  roundedSlab(4.2,y,y,pierPaint);
+  roundedSlab(4.23,y+.14,.14,concrete);
+  for(const side of [-1,1]){
+    const z=side*axis;
+    box(towerSplice,0,y+.24,z,5.3,.2,4.46);
+    for(const end of [-1,1]){
+      box(steel,end*2.41,y+1.27,z,.46,.09,4.14);
+      for(let i=-9;i<=9;i++){
+        box(steel,end*2.41,y+.78,z+i*.217,.45,.94,.062);
+      }
+    }
+    // Two rails follow the curved coping and return to the deck trusses.
+    const path=[[4,side*5.58]];
+    for(let i=0;i<=32;i++){
+      const angle=Math.PI*i/32;
+      path.push([4*Math.cos(angle),side*(axis+4*Math.sin(angle))]);
+    }
+    path.push([-4,side*5.58]);
+    path.forEach(([x,u],i)=>{
+      if(i===0||i===path.length-1||(i-1)%4===0){
+        box(rail,x,y+.17,u,.18,.07,.18);
+        beam(rail,[x,y+.17,u],[x,y+1.23,u],.039,true);
+      }
+      if(!i) return;
+      const [px,pu]=path[i-1];
+      for(const h of [.67,1.21]) beam(rail,[px,y+h,pu],[x,y+h,u],.032,true);
+    });
+  }
+}
+buildTowerPier();
 for(const x of [xStart,xEnd]){
   const y=grade(x);
   box(concrete,x+Math.sign(x)*3.55,(y-3)/2,0,7.5,y-3,13);
 }
 
+const smallHardware=[];
 for(const [surface,shapes] of batches){
   for(const [shape,matrices] of shapes){
-    const mesh=new T.InstancedMesh(shape,surface,matrices.length);
-    matrices.forEach((matrix,index)=>mesh.setMatrixAt(index,matrix));
-    mesh.castShadow=surface===steel||surface===stay||surface===rail||surface===concrete;
-    mesh.receiveShadow=mesh.castShadow;
-    bridge.add(mesh);
+    // Avoid sending every bolt along the entire span to the GPU. Keep the
+    // original geometry and full coverage in the engineering drawing viewer.
+    const range=shape===hexNut&&(surface===railWeb?46:surface===towerFastener?140:0);
+    const chunks=new Map();
+    for(const matrix of matrices){
+      const key=range?Math.floor(matrix.elements[12]/32):0;
+      if(!chunks.has(key)) chunks.set(key,[]);
+      chunks.get(key).push(matrix);
+    }
+    for(const chunk of chunks.values()){
+      const mesh=new T.InstancedMesh(shape,surface,chunk.length);
+      chunk.forEach((matrix,index)=>mesh.setMatrixAt(index,matrix));
+      mesh.castShadow=surface===steel||surface===beamPaint||surface===stay||surface===rail||surface===concrete||surface===pierPaint;
+      mesh.receiveShadow=mesh.castShadow;
+      bridge.add(mesh);
+      if(range){
+        mesh.computeBoundingSphere();
+        smallHardware.push({mesh,range});
+      }
+    }
   }
 }
 batches.clear();
@@ -828,6 +1024,30 @@ if(comparison){
 }
 
 async function runWalkthrough(){
+  camera.layers.enable(1);
+  // Layer 1 contains fine detail for the main view. Layer 2 is only for
+  // the river camera. The drawing viewer retains the original batches.
+  // Keep the actual handrail tubes visible in long shots. Their brackets,
+  // anchor hardware and service lines are smaller than a pixel by then.
+  const deckDetails=new Set([railWeb,anchorPaint,serviceLine,nodePaint]);
+  camera.layers.enable(3);
+  for(const mesh of bridge.children){
+    const {material,geometry}=mesh;
+    if(deckDetails.has(material)||(material===rail&&geometry!==cylinder)||
+       (material===anchorPin&&geometry!==pinHead)){
+      mesh.layers.set(3);
+    }else if(material===rail||material===anchorPin||material===cableCover||
+       material===towerFastener||material===marker||(material===steel&&geometry===cube)){
+      mesh.layers.set(1);
+    }
+  }
+  const reflectedTruss=new T.InstancedMesh(cube,new T.MeshLambertMaterial({color:steel.color}),reflectedBeams.length);
+  reflectedBeams.forEach((matrix,i)=>reflectedTruss.setMatrixAt(i,matrix));
+  reflectedBeams.length=0;
+  reflectedTruss.layers.set(2);
+  bridge.add(reflectedTruss);
+  bridge.updateMatrixWorld(true);
+  bridge.traverse(object=>{object.matrixAutoUpdate=false;});
   // Feather the edge of the moving sun map for all shadow receivers.
   // Only the directional light uses getShadow in this scene.
   T.ShaderChunk.shadowmap_pars_fragment=T.ShaderChunk.shadowmap_pars_fragment.replace(
@@ -835,36 +1055,41 @@ async function runWalkthrough(){
     vec2 edgeDistance=min(shadowCoord.xy,1.-shadowCoord.xy);
     float coverage=smoothstep(0.,.11,min(edgeDistance.x,edgeDistance.y));
     return mix(1.,shadow,shadowIntensity*coverage);`);
-  // Preserve the modelled diameter up close and reserve a fraction of a
-  // pixel of coverage for distant stays that would otherwise wink out.
+  // Give each stay a soft one-pixel edge in the current viewport. A
+  // discrete MSAA coverage mask caused distant cables to turn into dots,
+  // especially in the smaller, single-sample reflection buffer.
   const cableViewport=new T.Vector4();
   const cablePixels={value:0};
   stay.roughness=.78;
-  stay.alphaToCoverage=true;
+  stay.transparent=true;
+  stay.depthWrite=false;
   const stayMesh=bridge.children.find(mesh=>mesh.material===stay);
   stayMesh.castShadow=false;
   stayMesh.onBeforeRender=(renderer,_,camera)=>{
-    cablePixels.value=renderer.getRenderTarget()===null
-      ?renderer.getCurrentViewport(cableViewport).w*camera.projectionMatrix.elements[5]:0;
+    cablePixels.value=renderer.getCurrentViewport(cableViewport).w*camera.projectionMatrix.elements[5];
   };
   stay.onBeforeCompile=shader=>{
     shader.uniforms.cablePixels=cablePixels;
-    shader.vertexShader='uniform float cablePixels; varying float vCableCoverage;\n'+shader.vertexShader;
-    shader.vertexShader=shader.vertexShader.replace('#include <begin_vertex>',`
+    const declarations='uniform float cablePixels; varying vec2 vCable;\n';
+    shader.vertexShader=declarations+shader.vertexShader.replace('#include <begin_vertex>',`
       #include <begin_vertex>
-      vCableCoverage=1.;
-      #ifdef USE_INSTANCING
-        if(cablePixels>0.){
-          float radius=length(instanceMatrix[0].xyz);
-          float depth=-(modelViewMatrix*instanceMatrix*vec4(0.,position.y,0.,1.)).z;
-          float scale=max(1.,min(6.,.94*depth/max(.01,cablePixels*radius)));
-          transformed.xz*=scale;
-          vCableCoverage=max(.5,1./scale);
-        }
-      #endif`);
-    shader.fragmentShader='varying float vCableCoverage;\n'+shader.fragmentShader;
-    shader.fragmentShader=shader.fragmentShader.replace('#include <opaque_fragment>',
-      '#include <opaque_fragment>\ngl_FragColor.a=vCableCoverage;');
+      mat4 cableView=modelViewMatrix*instanceMatrix;
+      vec3 center=(cableView*vec4(0.,position.y,0.,1.)).xyz;
+      vec3 axis=normalize(cableView[1].xyz);
+      vec3 across=cross(axis,center);
+      across/=max(.00001,length(across));
+      float radius=length(cableView[0].xyz);
+      float fringe=max(0.,-center.z)*2.5/cablePixels;
+      transformed.xz*=1.+fringe/radius;
+      // Signed distance from the projected centreline and true radius in metres.
+      vCable=vec2(dot(mat3(cableView)*vec3(transformed.x,0.,transformed.z),across),radius);`);
+    shader.fragmentShader=declarations+shader.fragmentShader.replace('#include <opaque_fragment>',`
+      float px=.5*cablePixels*gl_FragCoord.w;
+      float d=abs(vCable.x)*px;
+      float r=vCable.y*px;
+      float coverage=1.-smoothstep(max(0.,r-.8),r+1.,d);
+      diffuseColor.a*=coverage*smoothstep(0.,.025,r)*min(1.,1.7*r);
+      #include <opaque_fragment>`);
   };
   // The DEM and satellite mosaic share a Web Mercator grid. Use ground
   // metres at Chisapani and rotate the grid into the deck's local axes.
@@ -920,7 +1145,74 @@ async function runWalkthrough(){
   raster.height=gridHeight;
   const ctx=raster.getContext('2d',{willReadFrequently:true});
   ctx.drawImage(waterMask.image,0,0);
-  const maskPixels=ctx.getImageData(0,0,gridWidth,gridHeight).data;
+  // Estimated low-water outline from the aerial reference, in deck-local
+  // metres [downstream, west edge, east edge]. Blend back to mapped braids.
+  const bankSections=[
+    // Smoothed samples of both banks through the bazar and gorge.
+    [-1050,-580,-393],[-930,-507,-327],[-820,-468,-263],[-740,-442,-236],
+    [-640,-385,-181],[-555,-349,-156],[-464,-323,-115],[-367,-305,-91],
+    [-277,-295,-100],[-186,-294,-120],[-104,-286,-112],[-35,-297,-98],
+    [45,-291,-83],[118,-294,-63],[165,-295,-68],
+    [204,-326,-65],[255,-307,-57],
+    // The covered canal crossing curves along dry ground at x = -338.
+    [332,-296,-51],[420,-319,-44],[500,-320,-40],
+    [560,-296,-36],[642,-241,-40],[710,-231,-38],[840,-244,-22],
+    [960,-257,3],[1090,-283,23],[1230,-319,46]
+  ];
+  function bankProfile(x,z){
+    if(z<=bankSections[0][0]||z>=1230||x< -660||x>165) return null;
+    const {smoothstep,lerp}=T.MathUtils;
+    let i=1;
+    while(z>bankSections[i][0]) i++;
+    const a=bankSections[i-1],b=bankSections[i],t=(z-a[0])/(b[0]-a[0]);
+    // Hermite tangents keep the shoreline continuous through the bends.
+    const before=bankSections[Math.max(0,i-2)],after=bankSections[Math.min(i+1,bankSections.length-1)];
+    function edge(k){
+      const start=(b[k]-before[k])/(b[0]-before[0]);
+      const end=(after[k]-a[k])/(after[0]-a[0]);
+      return lerp(a[k],b[k],t*t*(3-2*t))+(b[0]-a[0])*t*(1-t)*((1-t)*start-t*end);
+    }
+    const west=edge(1)+smoothstep(z,165,250)*(3.2*Math.sin(z*.053)+1.8*Math.cos(z*.097));
+    const east=edge(2)+smoothstep(z,150,255)*(4*Math.cos(z*.041)-2.3*Math.sin(z*.073));
+    const distance=Math.min(x-west,east-x);
+    if(z<0){
+      // Fit a narrow sloping strip to the river, leaving the higher
+      // bazar lots and the bridge abutments on their original terrain.
+      const reach=smoothstep(z,-1050,-820)*(1-smoothstep(z,-61,0));
+      return {west,east,distance,blend:reach*smoothstep(distance,-38,-14)};
+    }
+    // Begin the west beach at the end of the gates. Keep the opposite
+    // shoal shallow near the water, without grading the tower foundation.
+    const nearPier=1-smoothstep(x,east+16,east+55);
+    const entry=lerp(smoothstep(z,156,185),smoothstep(z,-35,38)*nearPier,smoothstep(x,-210,-149));
+    const wallClearance=lerp(smoothstep(x,-321,-296),1,smoothstep(z,169,225));
+    const reach=wallClearance*lerp(entry,1,smoothstep(z,180,255))*(1-smoothstep(z,1010,1230));
+    const setback=12*Math.exp(-(((z-346)/72)**2));
+    const across=smoothstep(x,-336-z*.15+setback,-313-z*.15+setback)*(1-smoothstep(x,east+74,east+138));
+    return {west,east,distance,blend:reach*across};
+  }
+  // Bake into the shared mask once so water, reflections and navigation agree.
+  const pixels=ctx.getImageData(0,0,gridWidth,gridHeight);
+  const maskPixels=pixels.data;
+  const radius=Math.ceil(1340/pixelMeters);
+  for(let v=Math.max(0,Math.floor(originV)-radius);v<Math.min(gridHeight,originV+radius);v++){
+    for(let u=Math.max(0,Math.floor(originU)-radius);u<Math.min(gridWidth,originU+radius);u++){
+      const east=(u+.5-originU)*pixelMeters,south=(v+.5-originV)*pixelMeters;
+      const profile=bankProfile(east*axisEast+south*axisSouth,south*axisEast-east*axisSouth);
+      if(!profile||!profile.blend) continue;
+      const {distance,blend}=profile,index=4*(v*gridWidth+u);
+      const wet=T.MathUtils.smoothstep(distance,-21,10);
+      const depth=T.MathUtils.smoothstep(distance,-3,54);
+      maskPixels[index]=T.MathUtils.lerp(maskPixels[index],255*wet,blend);
+      maskPixels[index+1]=T.MathUtils.lerp(maskPixels[index+1],255*(.5+.5*depth),blend);
+      maskPixels[index+2]=T.MathUtils.lerp(maskPixels[index+2],255*(1-wet),blend);
+    }
+  }
+  waterMask.image=document.createElement('canvas');
+  waterMask.image.width=gridWidth;
+  waterMask.image.height=gridHeight;
+  waterMask.image.getContext('2d').putImageData(pixels,0,0);
+  waterMask.needsUpdate=true;
   ctx.drawImage(satellite.image,0,0);
   const landPixels=ctx.getImageData(0,0,gridWidth,gridHeight).data;
   function pixelIndex(u,v){
@@ -979,7 +1271,15 @@ async function runWalkthrough(){
       const shelf=riverY+1.42+.24*Math.sin(z*.12+x*.09)+.16*Math.cos(z*.24-x*.13);
       bank=T.MathUtils.lerp(bank,Math.max(bank,shelf),fan);
     }
-    const channel=T.MathUtils.lerp(bank,Math.min(bank,riverY-depth),wet);
+    let channel=T.MathUtils.lerp(bank,Math.min(bank,riverY-depth),wet);
+    const profile=bankProfile(x,z);
+    if(profile?.blend){
+      const d=profile.distance;
+      const ridges=.23*Math.sin(x*.12+z*.026)+.13*Math.cos(x*.24-z*.055);
+      const run=z<0?16:35;
+      const shelf=2.45*Math.tanh(-d/run)+ridges*T.MathUtils.smoothstep(-d,0,48);
+      channel=T.MathUtils.lerp(channel,riverY+shelf,profile.blend);
+    }
     // Keep the tower on a low gravel bar. Taper the cut into the natural
     // bed beyond the pier while preserving the water mask at its edges.
     const barDistance=Math.hypot((x-24)/89,(z-10)/105);
@@ -1038,7 +1338,11 @@ async function runWalkthrough(){
     const u=worldToU(x,z),v=worldToV(x,z);
     const blend=T.MathUtils.smoothstep(Math.min(Math.abs(x-xStart),Math.abs(x-xEnd))+Math.abs(z),105,315);
     if(blend===0||maskPixels[pixelIndex(u,v)]>100) return base;
-    return T.MathUtils.lerp(base,elevation(u-.5,v-.5,roadHeightGrid),blend);
+    const measured=T.MathUtils.lerp(base,elevation(u-.5,v-.5,roadHeightGrid),blend);
+    // The riverside loop crosses a low DEM cell just past the culvert.
+    // Keep both pavement and supporting ground above the water there.
+    const bend=1-T.MathUtils.smoothstep(Math.hypot((x+346)/31,(z-333)/48),.75,1.35);
+    return T.MathUtils.lerp(measured,Math.max(measured,waterLevel(z)+1.65),bend);
   }
   const highways=await buildApproaches({data:mapData,network:roadNetwork,scene,start:xStart,end:xEnd,grade,deckSurface,
     halfRoadWidth:trafficRail,sampleHeight:roadTerrain,waterHeight:(_x,z)=>waterLevel(z)+1.25,roadTexture:roadway.map});
@@ -1050,7 +1354,11 @@ async function runWalkthrough(){
       vertices.setY(i,y);
       continue;
     }
-    const corridor=1-T.MathUtils.smoothstep(highways.terrainDistance(x,z),28,112);
+    // Fade the broad road elevation correction before it reaches the
+    // beach. Keep the actual road and its shoulders fitted below.
+    const shore=bankProfile(x,z);
+    const beach=shore?shore.blend*T.MathUtils.smoothstep(shore.distance,-43,-9):0;
+    const corridor=(1-beach)*(1-T.MathUtils.smoothstep(highways.terrainDistance(x,z),28,112));
     let fitted=T.MathUtils.lerp(y,roadTerrain(x,z,y),corridor);
     if(road?.bazarConnector){
       vertices.setY(i,fitted);
@@ -1095,13 +1403,14 @@ async function runWalkthrough(){
   addGroundTiles(scene,terrain,1280);
   const irrigation=createIrrigationIntake({scene,terrain:terrain.material,groundHeight:meshHeight,
     riverLevel:waterLevel,clock:sky.material.uniforms.time,
+    terrainUV:(x,z)=>[worldToU(x,z)/gridWidth,1-worldToV(x,z)/gridHeight],
     stairAccessHeight(x,z){
       const road=highways.nearest(x,z);
       if(road?.area==='Irrigation staircase access'&&road.distance<=road.width+.02){
         return road.y-.015*Math.min(road.distance,road.width);
       }
-    },
-    terrainUV:(x,z)=>[worldToU(x,z)/gridWidth,1-worldToV(x,z)/gridHeight]});
+    }
+  });
   highways.addRoadsideGround({heightAt:meshHeight,surface:terrain.material,
     setTerrainUV:(buffer,index,x,z)=>buffer.setXY(index,worldToU(x,z)/gridWidth,1-worldToV(x,z)/gridHeight)
   });
@@ -1308,7 +1617,7 @@ async function runWalkthrough(){
     }
     // Trace both sides of the main channel on the actual terrain triangles.
     // Start in open water to avoid treating the canal as a riverbank.
-    const previousEdge=new Map();
+    const previousEdge=new Map(),upstreamEdges=[],damEdges=[];
     for(let z=-820;z<1050;z+=.8+randomStone()*2.4){
       const mid=-170+Math.min(0,z+370)*.42;
       const water=waterLevel(z);
@@ -1321,6 +1630,10 @@ async function runWalkthrough(){
         }
         const last=previousEdge.get(side);
         previousEdge.set(side,{x,z});
+        if(z< -8&&last&&Math.abs(last.x-x)<10){
+          upstreamEdges.push({x,z,side,angle:-Math.atan((x-last.x)/(z-last.z))});
+        }
+        if(z<375&&z>(side<0?169:12)) damEdges.push({x,z,side});
         const nearBridge=Math.abs(z)<320;
         const rocky=side<0&&z<14&&z> -420;
         const reach=rocky?6:12;
@@ -1363,6 +1676,31 @@ async function runWalkthrough(){
       deposit(x+inset,z,2+randomStone()*5,6+randomStone()*13,.18*Math.sin(z*.06),
         .21+randomStone()*.46,39);
     }
+    // Scattered cobble trains on the eastern apron and small wash lines
+    // on the western spit. Keep the sand higher up the beach mostly clear.
+    for(let i=0;i<(phone?82:165);i++){
+      const z=265+randomStone()*745;
+      const west=i%4===0;
+      const edges=bankProfile(-170,z);
+      const x=west?edges.west-randomStone()**2*14:edges.east+randomStone()**2*66;
+      deposit(x,z,2+randomStone()*5,9+randomStone()*22,.14*Math.cos(z*.025),west?.28:.6,32);
+    }
+    // Reuse the sampled shore so small pebble patches sit above the wet
+    // edge even at bends. Append them last to preserve downstream placement.
+    for(const {x,z,side,angle} of upstreamEdges){
+      if(randomStone()>(phone?.14:.32)) continue;
+      const inset=1+randomStone()**2*(side<0?8:17);
+      deposit(x+side*inset,z,2+randomStone()*4,5+randomStone()*9,
+        angle,.21+.27*randomStone(),26);
+    }
+    // Small groups on the low benches beyond the gate wall and across
+    // the channel. Group centres follow the final terrain waterline.
+    for(const {x,z,side} of damEdges){
+      if(randomStone()>(phone?.32:.62)) continue;
+      const inset=randomStone()**2*(side<0?13:24);
+      deposit(x+side*inset,z,3+randomStone()*4,6+randomStone()*10,
+        side*.18,.24+.31*randomStone(),34);
+    }
     const bars=[];
     for(const cluster of stones.values()){
       cluster.sort((a,b)=>b.size-a.size);
@@ -1373,6 +1711,8 @@ async function runWalkthrough(){
         bar.setColorAt(i,tint.setHex(color));
         sizes[i]=size;
       });
+      // Small gravel is already present in the reflected bank texture.
+      bar.layers.set(1);
       bar.receiveShadow=true;
       bar.castShadow=true;
       bar.computeBoundingSphere();
@@ -1381,11 +1721,15 @@ async function runWalkthrough(){
     }
     // Draw the largest stones first. Drop subpixel gravel progressively
     // without rebuilding buffers or popping a whole bank in and out.
+    const lastPosition=new T.Vector3(Infinity,Infinity,Infinity);
     return position=>{
+      if(position.distanceToSquared(lastPosition)<.25) return;
+      lastPosition.copy(position);
       for(const {bar,sizes} of bars){
         const distance=bar.boundingSphere.distanceToPoint(position);
         const cutoff=bar.geometry===stoneShape?105:85;
         bar.geometry=distance<cutoff?stoneShape:distantShape;
+        bar.castShadow=distance<55;
         const minSize=Math.max(0,distance)*(phone?.0026:.0016);
         let lo=0,hi=sizes.length;
         while(lo<hi){
@@ -1488,11 +1832,17 @@ async function runWalkthrough(){
   const fogDensity={value:scene.fog.density};
   const fogColor={value:scene.fog.color.clone().convertLinearToSRGB()};
   const riverReflection={value:0};
+  const hdrReflection=renderer.extensions.has('EXT_color_buffer_float');
+  const gl=renderer.getContext();
+  const supportedSamples=phone?[]:gl.getInternalformatParameter(
+    gl.RENDERBUFFER,hdrReflection?gl.RGBA16F:gl.RGBA8,gl.SAMPLES);
   const reflectionTarget=new T.WebGLRenderTarget(1,1,{
     generateMipmaps:true,minFilter:T.LinearMipmapLinearFilter,
-    type:renderer.extensions.has('EXT_color_buffer_float')?T.HalfFloatType:T.UnsignedByteType
+    samples:supportedSamples.find(n=>n<=4)||0,
+    type:hdrReflection?T.HalfFloatType:T.UnsignedByteType
   });
   const reflectionCamera=new T.PerspectiveCamera();
+  reflectionCamera.layers.enable(2);
   const reflectionMatrix=new T.Matrix4();
   const waterNormal=new T.Vector3();
   const waterPlanePoint=new T.Vector3();
@@ -1501,9 +1851,24 @@ async function runWalkthrough(){
   const reflectedOrigin=new T.Vector3(), reflectedForward=new T.Vector3(), reflectedUp=new T.Vector3();
   const boatWakes=Array.from({length:6},()=>new T.Vector4());
   const boatWakeStrengths=new Float32Array(boatWakes.length);
+  // Store the two bank positions and their smoothed tangents every 8 m.
+  // One lookup interpolates the bend across the channel without per-frame CPU work.
+  const riverSections=new Uint8Array(276*4);
+  for(let i=0;i<276;i++){
+    const z=-1000+i*8;
+    const bank=bankProfile(-170,z);
+    const before=bankProfile(-170,z-28),after=bankProfile(-170,z+28);
+    const tangent=edge=>Math.round(127.5*(1+clamp((after[edge]-before[edge])/56,-1,1)));
+    riverSections.set([Math.round((bank.west+600)*.5),Math.round((bank.east+400)*.5),
+      tangent('west'),tangent('east')],i*4);
+  }
+  const bends=new T.DataTexture(riverSections,276,1);
+  bends.magFilter=bends.minFilter=T.LinearFilter;
+  bends.needsUpdate=true;
   const river=new T.Mesh(new T.PlaneGeometry(9600,12000,1,120),new T.ShaderMaterial({
     uniforms:{
       time:{value:0},cloudTime:sky.material.uniforms.time,sun:{value:sunDirection},channelMask:{value:waterMask},
+      bends:{value:bends},surfaceField:{value:detailField},
       origin:{value:new T.Vector2(originU,originV)},invPixelMeters:{value:1/pixelMeters},
       axis:{value:new T.Vector2(axisEast,axisSouth)},
       reflectionMap:{value:reflectionTarget.texture},reflectionMatrix:{value:reflectionMatrix},riverReflection,
@@ -1523,6 +1888,7 @@ async function runWalkthrough(){
       }`,
     fragmentShader:`varying vec3 point;varying vec4 reflected;varying float riverFogDepth;
       uniform float time,riverReflection,atmosphereDensity;uniform vec3 sun,atmosphereColor;
+      uniform sampler2D bends,surfaceField;
       uniform sampler2D channelMask;uniform sampler2D reflectionMap;
       uniform vec2 origin;uniform float invPixelMeters;uniform vec2 axis;
       uniform vec4 wake;uniform float wakeStrength;
@@ -1539,43 +1905,23 @@ async function runWalkthrough(){
         return mix(mix(hash(i),hash(i+vec2(1.,0.)),f.x),
                    mix(hash(i+vec2(0.,1.)),hash(i+vec2(1.,1.)),f.x),f.y);
       }
-      vec2 ripple(vec2 p,vec2 dir,float waveNumber,float speed,float steepness){
-        return dir*cos(dot(p,dir)*waveNumber-time*speed)*steepness;
+      // Two independent scales of moving texture. Crossfade before a patch
+      // stretches too far in a bend, hiding the reset in the other phase.
+      vec3 waterField(vec2 q,vec2 scale){
+        return texture2D(surfaceField,q*scale).rgb;
       }
-      vec2 waterSlope(vec2 p,float footprint,float flowScale){
-        vec2 moving=p-vec2(-.34,1.08)*time*flowScale;
-        vec2 flow=vec2(dot(moving,vec2(.95,.31)),dot(moving,vec2(-.31,.95)));
-        vec2 eddies=vec2(noise(flow*vec2(.23,.13)),noise(flow.yx*vec2(.19,.28)+19.))-.5;
-        vec2 seams=flow*vec2(.17,.065)+eddies*.7;
-        float gust=noise(seams+vec2(0.,.07)*time*flowScale);
-        float patches=smoothstep(.24,.76,gust);
-        vec2 shaped=flow+eddies*4.3+vec2(gust*1.8,gust*-.9);
-        float energy=mix(.32,1.42,patches)*mix(.67,1.24,noise(flow*.47+eddies));
-        vec2 capillary=vec2(noise(shaped*1.18),noise(shaped.yx*1.37+17.))-.5;
-        vec2 chop=ripple(shaped,vec2(.93,.37),3.6,1.92,.048)
-          +ripple(shaped.yx,vec2(-.44,.90),5.1,2.77,.036).yx
-          +ripple(flow+eddies*3.2,vec2(.28,.96),1.53,1.20,.025);
-        chop*=energy;
-        vec2 fine=ripple(shaped,vec2(.81,-.58),12.5,4.1,.026)
-          +ripple(shaped+capillary*.28,vec2(.57,.82),18.4,5.7,.019);
-        fine=(fine+capillary*.024)*mix(.2,1.1,patches);
-        chop*=1.-smoothstep(.38,2.2,footprint);
-        fine*=1.-smoothstep(.065,.34,footprint);
-        vec2 world=mat2(.95,-.31,.31,.95)*(chop+fine);
-        float swell=noise(flow*vec2(.22,.088));
-        vec2 swellSlope=vec2(noise((flow+vec2(.41,0.))*vec2(.22,.088))-swell,
-          noise((flow+vec2(0.,.41))*vec2(.22,.088))-swell);
-        return world+swellSlope*.48;
+      vec3 advect(vec2 a,vec2 b,float blend,vec2 scale){
+        // Keep the wave energy steady halfway through each crossfade.
+        vec3 field=mix(waterField(a,scale),waterField(b,scale),blend);
+        return clamp(.5+(field-.5)*inversesqrt(1.-2.*blend*(1.-blend)),0.,1.);
       }
       vec3 sampleReflection(vec2 uv,float blur){
         // Filter at the reflection footprint, independent of local wave
         // distortion. Derivatives of the ripples can jump between mip levels.
-        vec2 x=vec2(blur,0.), y=vec2(0.,blur);
-        float lod=max(0.,log2(max(1.,blur*float(textureSize(reflectionMap,0).y))));
-        vec3 color=textureLod(reflectionMap,uv,lod).rgb*.32;
-        color+=(textureLod(reflectionMap,uv+x,lod).rgb+textureLod(reflectionMap,uv-x,lod).rgb
-          +textureLod(reflectionMap,uv+y,lod).rgb+textureLod(reflectionMap,uv-y,lod).rgb)*.17;
-        return color;
+        // The mip chain already averages the footprint. Use one trilinear
+        // lookup instead of a five-tap cross on every visible water pixel.
+        float lod=log2(max(1.,1.68*blur*float(textureSize(reflectionMap,0).y)));
+        return textureLod(reflectionMap,uv,lod).rgb;
       }
       void main(){
         vec2 p=point.xz;
@@ -1583,20 +1929,29 @@ async function runWalkthrough(){
         vec2 uv=tilePosition/vec2(1024.,1280.);
         if(any(lessThan(uv,vec2(0.)))||any(greaterThan(uv,vec2(1.)))) discard;
         vec2 channel=texture2D(channelMask,vec2(uv.x,1.-uv.y)).rg;
-        bool intake=inIntake(p)||inForebay(p);
+        bool intake=inIntake(p)||inForebay(p)||inWingWater(p);
         // Give the water a small overlap beneath the downstream bank mesh
         // so the reprojection cannot expose a bright seam at the shoreline.
         float shoreCutoff=mix(.54,.36,smoothstep(250.,610.,p.y));
         // Let the water tuck under the gravel shelf between DEM samples.
         bool gravelShelf=length((p-vec2(-69.,0.))/vec2(139.,284.))<.79;
-        if(channel.r<shoreCutoff&&!intake&&!gravelShelf) discard;
+        // Let the sloping terrain clip the water around the bridge and
+        // intake. A hard cutoff here exposes the raster's stair steps.
+        float upperOffset=p.x+170.-min(0.,p.y+370.)*.42;
+        bool bankOverlap=p.y<445.&&p.y> -1080.&&abs(upperOffset)<195.&&channel.r>.025;
+        if(channel.r<shoreCutoff&&!intake&&!gravelShelf&&!bankOverlap) discard;
         if(intake) channel.g=max(channel.g,.69);
 
         float footprint=max(length(dFdx(p)),length(dFdy(p)));
         float reach=smoothstep(280.,650.,p.y);
         float eastBraid=smoothstep(110.,370.,p.x)*smoothstep(1300.,1900.,p.y);
-        float centerSpeed=mix(.58,1.,smoothstep(.55,.90,channel.g));
-        float flowScale=intake?.35:mix(1.,centerSpeed*mix(1.16,.80,eastBraid),reach);
+        float shallow=1.-smoothstep(.49,.98,channel.g);
+        vec4 section=texture2D(bends,vec2(((p.y+1000.)/8.+.5)/276.,.5));
+        vec2 banks=section.rg*510.-vec2(600.,400.);
+        float crossStream=clamp((p.x-banks.x)/(banks.y-banks.x),0.,1.);
+        float turn=mix(section.b,section.a,crossStream)*2.-1.;
+        float floodplain=smoothstep(1000.,1390.,p.y);
+        float widthFactor=mix(clamp(212./(banks.y-banks.x),.78,1.17),1.,floodplain);
         // The side intake draws water across the river-facing gates, then
         // the approach basin bends it toward the covered main-canal inlet.
         float bend=smoothstep(97.,188.,p.y);
@@ -1621,14 +1976,39 @@ async function runWalkthrough(){
         }
         // Follow the turn onto the floodplain and the eastward braid.
         float westTurn=smoothstep(850.,1950.,p.y);
-        vec2 channelDirection=normalize(vec2(mix(mix(.40,-.51,westTurn),.58,eastBraid),1.));
-        vec2 direction=intake?inletDirection:normalize(mix(vec2(0.,1.),channelDirection,reach));
+        float braidTurn=mix(mix(.40,-.51,westTurn),.58,eastBraid);
+        vec2 direction=normalize(vec2(mix(turn,braidTurn,floodplain),1.));
+        float draw=intake?smoothstep(0.,18.,-p.x-289.):0.;
+        direction=normalize(mix(direction,inletDirection,draw));
         vec2 across=vec2(direction.y,-direction.x);
-        vec2 flowOrigin=intake?p-vec2(-346.,153.):p;
-        vec2 flowPoint=vec2(dot(flowOrigin,across),dot(flowOrigin,direction));
-        vec2 localSlope=waterSlope(flowPoint,footprint,flowScale)*mix(.45,1.,flowScale+.58*gateChurn);
-        vec2 slope=across*localSlope.x+direction*localSlope.y;
-        vec2 driftDirection=mix(vec2(-.25,.88),direction*.92,reach);
+        float speed=mix(mix(1.52,.39,shallow)*widthFactor*(1.-.22*eastBraid),.43,draw);
+        float swirl=noise(p*.077+vec2(.068,-.093)*time)-.5;
+        vec2 velocity=direction*(speed+.78*gateChurn)+across*swirl*(.26+.52*shallow);
+        // Only uniform translation accumulates with time. Local shear stays
+        // bounded even after long sessions or when the game resumes.
+        vec2 phase=fract(vec2(time/8.)+vec2(0.,.5));
+        float blend=smoothstep(0.,.5,abs(phase.x-.5));
+        vec2 drift=vec2(0.,.94);
+        vec2 base=p-drift*time;
+        vec2 a=base-(velocity-drift)*((phase.x-.5)*8.);
+        vec2 b=base-(velocity-drift)*((phase.y-.5)*8.)+vec2(71.37,39.25);
+        vec3 broad=advect(a,b,blend,vec2(.0041,.0025));
+        float current=broad.r;
+        vec2 curl=(broad.rg-.5)*2.6;
+        vec3 ripples=advect(a+curl,b+curl,blend,vec2(.029,.063));
+        float sediment=ripples.r;
+        float energy=(.59+.62*smoothstep(.32,.68,broad.g))*(1.-.46*draw+.65*gateChurn);
+        vec2 slope=(broad.rg-.5)*.116;
+        if(footprint<2.2){
+          vec2 chop=(ripples.rg-.5)*vec2(.19,.31);
+          if(footprint<.42){
+            vec2 warp=curl*.46+(ripples.rg-.5)*.32;
+            vec2 fine=advect(a.yx+warp,b.yx+warp,blend,vec2(.26,.135)).rg-.5;
+            chop+=vec2(fine.x-fine.y,fine.x+fine.y)*.142*(1.-smoothstep(.045,.42,footprint));
+          }
+          slope+=chop*(1.-smoothstep(.32,2.2,footprint));
+        }
+        slope*=energy;
         vec3 view=normalize(cameraPosition-point);
         float trailGlint=0.;
         for(int i=0;i<=${boatWakes.length};i++){
@@ -1649,16 +2029,15 @@ async function runWalkthrough(){
           if(abs(acrossTrail)>2.6) continue;
 
           // Break up the disturbance with the river's surface flow.
-          vec2 drifting=p-time*flowScale*driftDirection;
-          float drift=noise(drifting*.32)-.5;
-          float center=drift*(.29+along*.033);
+          float wakeDrift=sediment-.5;
+          float center=wakeDrift*(.29+along*.033);
           float lateral=acrossTrail-center;
           float width=.63+along*.064;
           float spread=exp(-lateral*lateral/(width*width));
           float fade=smoothstep(0.,.58,along)*(1.-smoothstep(3.8,16.,along));
-          float breakup=noise(drifting*vec2(.79,1.18)+7.);
+          float breakup=ripples.g;
           float patches=mix(.42,1.,smoothstep(.20,.73,breakup));
-          float wave=along*2.5+lateral*lateral*1.3+drift*2.3-time*1.1;
+          float wave=along*2.5+lateral*lateral*1.3+wakeDrift*2.3-time*1.1;
           float detail=1.-smoothstep(.18,.66,footprint);
           float strength=spread*fade*patches*intensity;
           slope+=strength*detail*(trail.zw*sin(wave)*.043+side*(breakup-.5)*.036);
@@ -1671,9 +2050,6 @@ async function runWalkthrough(){
         // Unresolved ripples scatter reflections at grazing angles.
         float roughWater=smoothstep(.035,.28,footprint);
         float fresnel=.026+.90*pow(1.-viewNormal,4.5)*(1.-.32*roughWater);
-        float current=noise((p-time*flowScale*driftDirection)*vec2(.065,.034));
-        float sediment=noise((p-time*flowScale*driftDirection*1.12)*vec2(.22,.057)+current*.57);
-        float shallow=1.-smoothstep(.49,.98,channel.g);
         vec3 deep=mix(vec3(.015,.092,.105),vec3(.038,.173,.179),current);
         vec3 gravelTint=mix(vec3(.212,.225,.147),vec3(.246,.241,.183),reach);
         vec3 color=mix(deep,gravelTint,shallow*.70);
@@ -1688,23 +2064,24 @@ async function runWalkthrough(){
         vec2 reflectionUV=projected+vec2(-slope.x,slope.y)*distortion;
         vec2 border=min(projected,1.-projected);
         float reflectionWeight=riverReflection*smoothstep(0.,.07,min(border.x,border.y))*step(0.,reflected.w);
-        float blur=.002+.0027*(1.-viewNormal)+.002*roughWater;
+        // Filter unresolved ripples before they can shake a reflected span.
+        float blur=.002+.0027*(1.-viewNormal)+.004*roughWater;
+        reflectionUV=mix(reflectionUV,projected,.64*roughWater);
         vec3 reflection=sampleReflection(clamp(reflectionUV,vec2(.008),vec2(.992)),blur);
         reflection=mix(waterHaze*vec3(.775,.843,.831),reflection,reflectionWeight);
         color=mix(color,reflection*.91,fresnel*(.88-shallow*.28));
 
         float sunDot=max(dot(reflect(-sun,n),view),0.);
         color+=(pow(sunDot,132.)*.49+pow(sunDot,31.)*.092)*waterGlint*(1.-.7*shade);
-        float bankBreakup=noise(p*vec2(.25,.14)-vec2(-.065,.21)*time);
-        vec2 streaks=flowPoint-vec2(0.,time*flowScale*1.18);
-        float shear=noise(streaks*vec2(.57,.084)+current*2.7);
-        float bubbles=smoothstep(.54,.88,noise(streaks*3.6+shear));
+        // Broken foam gathers on shoals, with occasional filaments in faster runs.
+        vec3 flecks=advect(a+curl,b+curl,blend,vec2(.046,.013));
+        float bubbles=smoothstep(.38,.77,flecks.b);
         float foamFade=1.-smoothstep(.08,.44,footprint);
-        float bankFoam=(1.-smoothstep(.53,.73,channel.g))*smoothstep(.55,.85,bankBreakup);
-        bankFoam+=smoothstep(.74,.93,shear)*smoothstep(.55,.81,sediment)*.65;
-        bankFoam*=mix(.48,1.8*bubbles,foamFade);
+        float bankFoam=shallow*smoothstep(.56,.79,flecks.r)*smoothstep(.41,.66,broad.g);
+        bankFoam+=smoothstep(.61,.79,flecks.g)*smoothstep(.46,.66,sediment)*.58;
+        bankFoam*=mix(.38,1.7*bubbles,foamFade);
         if(intake){
-          float froth=noise((flowPoint-vec2(0.,time*1.3))*vec2(.83,.54)+shear);
+          float froth=ripples.g;
           color=mix(color,vec3(.61,.74,.69)*waterLight,gateChurn*
             (.075+.42*smoothstep(.39,.89,froth)*(.65+bubbles*foamFade)));
         }
@@ -1726,8 +2103,9 @@ async function runWalkthrough(){
   const previousReflectionRotation=new T.Quaternion();
   let previousReflectionTime=-Infinity;
   let reflectionInterval=0,reflectionQuality=1;
+  let lastShadow=-Infinity;
   timeSelect.addEventListener('change',()=>{
-    previousReflectionTime=-Infinity;
+    previousReflectionTime=lastShadow=-Infinity;
     fogDensity.value=scene.fog.density;
     fogColor.value.copy(scene.fog.color).convertLinearToSRGB();
   });
@@ -1742,8 +2120,14 @@ async function runWalkthrough(){
     }
     const cloudTime=sky.material.uniforms.time.value;
     const age=cloudTime-previousReflectionTime;
-    if(age<reflectionInterval||(age<.28&&previousReflectionPosition.equals(camera.position)
-      &&previousReflectionRotation.equals(camera.quaternion))) return;
+    // The stored projection still maps world positions into the old image.
+    // Refresh immediately for large turns or jumps, otherwise amortize it.
+    const travel=previousReflectionPosition.distanceToSquared(camera.position);
+    const alignment=Math.abs(previousReflectionRotation.dot(camera.quaternion));
+    const interval=Math.max(reflectionInterval,mode==='boat'?.045:.064);
+    if(age<.28&&travel<.0001&&alignment>.99999999) return;
+    // Reuse the world-projected image through small flight movements.
+    if(age<interval&&travel<(mode==='fly'?64:16)&&alignment>.997) return;
     previousReflectionTime=cloudTime;
     previousReflectionPosition.copy(camera.position);
     previousReflectionRotation.copy(camera.quaternion);
@@ -1796,7 +2180,7 @@ async function runWalkthrough(){
     const u=originU+(x*axisEast-z*axisSouth)/pixelMeters;
     const v=originV+(x*axisSouth+z*axisEast)/pixelMeters;
     if(u<1||v<1||u>=gridWidth-1||v>=gridHeight-1) return false;
-    return maskPixels[pixelIndex(u,v)]>=200&&ground(u,v,x,z)<waterLevel(z)-.08;
+    return maskPixels[pixelIndex(u,v)]>=200&&meshHeight(x,z)<waterLevel(z)-.08;
   }
   function hullClearsBank(x,z,heading,vessel=craft){
     const fx=-Math.sin(heading),fz=-Math.cos(heading);
@@ -1852,6 +2236,7 @@ async function runWalkthrough(){
       if(++herdSize>=4) break;
     }
   }
+  const greetings=createGreetings($('#greeting'));
   const audio=createSceneAudio();
   const vehicleSounds=[];
   const activity=createBazarActivity({scene,roadPose:highways.roadPose,trafficRoute:highways.trafficRoute,
@@ -1911,7 +2296,22 @@ async function runWalkthrough(){
   const movementKeys=['KeyW','KeyA','KeyS','KeyD','ArrowUp','ArrowDown','ArrowLeft','ArrowRight','ShiftLeft','ShiftRight'];
   const directionDial=createTouchDial($('#direction-dial'));
   const mobileOptions=$('#mobile-options');
+  const more=$('#mobile-more'),settings=$('#mobile-settings');
+  function showSettings(open){
+    settings.hidden=!open;
+    more.setAttribute('aria-expanded',String(open));
+  }
+  if(touchDevice){
+    settings.append($('#scene-density').closest('label'),$('#sound'),$('#overview'));
+    more.hidden=false;
+    more.addEventListener('click',()=>showSettings(settings.hidden));
+    document.addEventListener('pointerdown',event=>{
+      if(!settings.contains(event.target)&&!more.contains(event.target)) showSettings(false);
+      if(!event.target.closest('#mobile-options,#route,#flight')) showMobileOptions(false);
+    });
+  }
   function showMobileOptions(open){
+    if(open) showSettings(false);
     document.body.classList.toggle('mobile-options-open',open);
     mobileOptions.setAttribute('aria-expanded',String(open));
   }
@@ -1949,12 +2349,13 @@ async function runWalkthrough(){
     position.x=east*axisEast+south*axisSouth;
     position.z=-east*axisSouth+south*axisEast;
   }
+  const walkLimit=pedestrianRail-.23;
   function onDeck(x,z,eyeY){
-    return x>=xStart&&x<=xEnd&&Math.abs(z)<=4.42&&eyeY>=deckSurface(x,z)-.4;
+    return x>=xStart&&x<=xEnd&&Math.abs(z)<=walkLimit+1e-6&&eyeY>=deckSurface(x,z)-.4;
   }
   function walkingHeight(x,z,eyeY=Infinity){
     if(onDeck(x,z,eyeY)) return deckSurface(x,z);
-    const apron=town.entryHeight(x,z)??irrigation.stairHeight(x,z)??highways.junctionHeight(x,z);
+    const apron=town.entryHeight(x,z)??irrigation.stairHeight(x,z)??irrigation.wingHeight(x,z)??highways.junctionHeight(x,z);
     if(apron!==null) return apron;
     if(irrigation.inForebay(x,z)) return waterLevel(z)-1.34;
     const road=highways.nearest(x,z);
@@ -1966,7 +2367,13 @@ async function runWalkthrough(){
     return wet?Math.max(ground,waterLevel(z)-1.34):ground;
   }
   function moveWalker(x,z){
+    // Slide along the rail without constraining walks beneath the span
+    // or a landing from flight. Both ends remain open.
+    const onSpan=mode==='walk'&&onDeck(viewer.x,viewer.z,viewer.y);
     withinMap(viewer,x,z);
+    if(onSpan&&viewer.x>=xStart&&viewer.x<=xEnd){
+      viewer.z=clamp(viewer.z,-walkLimit,walkLimit);
+    }
     viewer.y=walkingHeight(viewer.x,viewer.z,viewer.y)+eyeHeight;
   }
   function jump(index){
@@ -1981,6 +2388,8 @@ async function runWalkthrough(){
     keys.clear();
   }
   function setMode(next){
+    greetings.reset();
+    previousReflectionTime=lastShadow=-Infinity;
     if(mode==='intro'&&next!=='intro') activity.startSession(density,elapsed);
     if(mode==='walk'){
       walkView.yaw=yaw;
@@ -2039,6 +2448,7 @@ async function runWalkthrough(){
     mobileOptions.hidden=!touchDevice||!(next==='walk'||flying);
     mobileOptions.setAttribute('aria-controls',flying?'flight':'route');
     showMobileOptions(false);
+    showSettings(false);
     document.body.classList.toggle('walking',active);
     intro.hidden=active;
     route.hidden=next!=='walk';
@@ -2094,12 +2504,21 @@ async function runWalkthrough(){
     keys.clear();
     canvas.focus({preventScroll:true});
   });
+  const voices=$('#pedestrian-voices');
+  const voicePreference='karnali.pedestrianGreetings';
+  try{voices.checked=localStorage.getItem(voicePreference)!=='off';}catch{/* Storage unavailable. */}
+  voices.addEventListener('change',()=>{
+    greetings.reset();
+    try{localStorage.setItem(voicePreference,voices.checked?'on':'off');}catch{/* Session only. */}
+    canvas.focus({preventScroll:true});
+  });
   const soundButton=$('#sound');
   let muted=false;
   soundButton.addEventListener('click',()=>{
     muted=!muted;
     if(!muted) audio.unlock();
     audio.setMuted(muted);
+    if(muted) greetings.stop();
     soundButton.setAttribute('aria-pressed',String(!muted));
     soundButton.textContent=muted?'Sound off':'Sound on';
     canvas.focus({preventScroll:true});
@@ -2111,6 +2530,7 @@ async function runWalkthrough(){
       density=select.value;
       for(const control of densitySelects) control.value=density;
       activity.setDensity(density);
+      greetings.reset();
     });
   }
   $('#start-drive').addEventListener('click',()=>{jump(0);setMode('drive');});
@@ -2206,6 +2626,9 @@ async function runWalkthrough(){
   window.addEventListener('keydown',event=>{
     if(mode==='intro'||event.target instanceof HTMLSelectElement||event.ctrlKey||event.metaKey||event.altKey) return;
     if(event.code==='Escape'){
+      if(document.fullscreenElement||document.webkitFullscreenElement) return;
+      if(!settings.hidden){showSettings(false);return;}
+      if(mobileOptions.getAttribute('aria-expanded')==='true'){showMobileOptions(false);return;}
       setMode('intro');
       return;
     }
@@ -2233,35 +2656,54 @@ async function runWalkthrough(){
     if(document.hidden) releaseControls();
   });
   if(touchDevice) matchMedia('(orientation: landscape)').addEventListener('change',releaseControls);
+  const viewSize=new T.Vector2();
   function resize(){
     camera.aspect=innerWidth/innerHeight;
     camera.fov=innerWidth<620?72:61;
     camera.updateProjectionMatrix();
-    renderer.setSize(innerWidth,innerHeight);
+    renderer.getSize(viewSize);
+    if(viewSize.x!==innerWidth||viewSize.y!==innerHeight) renderer.setSize(innerWidth,innerHeight);
     const reflectionScale=Math.min(.45,640/Math.max(innerWidth,innerHeight))*reflectionQuality;
-    previousReflectionPosition.set(Infinity,Infinity,Infinity);
+    previousReflectionTime=-Infinity;
     reflectionTarget.setSize(
       Math.max(1,Math.round(innerWidth*reflectionScale)),
       Math.max(1,Math.round(innerHeight*reflectionScale))
     );
   }
-  const mobileQuality=phone?monitorMobileQuality(settings=>{
-    renderer.setPixelRatio(Math.min(devicePixelRatio,settings.pixelRatio));
-    sun.shadow.mapSize.set(settings.shadowSize,settings.shadowSize);
-    sun.shadow.map?.dispose();
-    sun.shadow.map=null;
+  const quality=monitorQuality(phone,settings=>{
+    const ratio=Math.min(devicePixelRatio,settings.pixelRatio);
+    if(renderer.getPixelRatio()!==ratio) renderer.setPixelRatio(ratio);
+    if(sun.shadow.mapSize.x!==settings.shadowSize){
+      sun.shadow.mapSize.set(settings.shadowSize,settings.shadowSize);
+      sun.shadow.map?.dispose();
+      sun.shadow.map=null;
+      lastShadow=-Infinity;
+    }
+    // Under sustained load let the mip filter handle reflections on its own.
+    const samples=settings.reflectionScale===1?(supportedSamples.find(n=>n<=4)||0):0;
+    if(reflectionTarget.samples!==samples){
+      reflectionTarget.dispose();
+      reflectionTarget.samples=samples;
+    }
     reflectionQuality=settings.reflectionScale;
     reflectionInterval=settings.reflectionInterval;
-    previousReflectionTime=-Infinity;
     resize();
-  }):null;
-  if(mobileQuality){
-    const resetQualitySample=()=>mobileQuality.reset(performance.now());
-    document.addEventListener('visibilitychange',resetQualitySample);
-    window.addEventListener('resize',resetQualitySample);
-    resetQualitySample();
-  }
+  });
+  const resetQualitySample=()=>quality.reset(performance.now());
+  document.addEventListener('visibilitychange',resetQualitySample);
+  window.addEventListener('resize',resetQualitySample);
+  resetQualitySample();
   window.addEventListener('resize',resize);
+  if(touchDevice){
+    const screenChanged=()=>{
+      releaseControls();
+      showSettings(false);
+      showMobileOptions(false);
+      requestAnimationFrame(resize);
+    };
+    document.addEventListener('fullscreenchange',screenChanged);
+    document.addEventListener('webkitfullscreenchange',screenChanged);
+  }
   resize();
 
   const held=(...options)=>Number(options.some(key=>keys.has(key)));
@@ -2275,8 +2717,9 @@ async function runWalkthrough(){
   }
   const filterFlight=flightFilter(renderer);
   function render(now){
+    const oldX=viewer.x,oldZ=viewer.z;
     const frameTime=now-last;
-    if(mobileQuality&&!document.hidden) mobileQuality.sample(now,frameTime);
+    if(!document.hidden) quality.sample(now,frameTime);
     const dt=Math.min(.05,frameTime/1000);
     last=now;
     if(!motion.matches) elapsed+=dt;
@@ -2386,23 +2829,52 @@ async function runWalkthrough(){
     }else{
       shadowCenter.set(-75,deck,0);
     }
-    sun.target.position.copy(shadowCenter);
-    sun.position.copy(shadowCenter).addScaledVector(sunDirection,260);
+    // Keep the light transform paired with its cached depth map. Force a
+    // refresh on jumps, lighting changes and when descending back into range.
+    const moved=shadowCenter.distanceToSquared(sun.target.position);
+    const updateShadow=!sun.shadow.map||sun.shadow.intensity>0&&(
+      moved>16||skyTime-lastShadow>=(phone?.064:.032));
+    if(updateShadow){
+      sun.target.position.copy(shadowCenter);
+      sun.position.copy(shadowCenter).addScaledVector(sunDirection,260);
+      lastShadow=skyTime;
+    }
+    // Hysteresis prevents rapid detail switching while orbiting the bridge.
+    const eye=camera.position;
+    const deckDistance=Math.hypot(eye.x-clamp(eye.x,xStart,xEnd),eye.y-deck,eye.z);
+    const detailLimit=clamp(renderer.domElement.height*.42,235,620);
+    if(deckDistance>detailLimit) camera.layers.disable(3);
+    else if(deckDistance<detailLimit*.86) camera.layers.enable(3);
+    for(const {mesh,range} of smallHardware){
+      mesh.visible=mesh.boundingSphere.distanceToPoint(camera.position)<range;
+    }
     vehicleSounds.length=0;
-    river.material.uniforms.boatWakeCount.value=activity.update(elapsed,camera,vehicleSounds,mode==='drive'?drive.rear:null);
+    const encounter=mode==='walk'&&voices.checked&&!muted&&density!=='none'
+      ?greetings.frame(now,viewer,eyeHeight,oldX,oldZ):null;
+    river.material.uniforms.boatWakeCount.value=activity.update(elapsed,camera,vehicleSounds,mode==='drive'?drive.rear:null,encounter);
     audio.update(mode,boatSpeed,craft===boats.motorboat,vehicleSounds,camera,drivingSpeed/3.6);
     updateVegetation(camera.position);
     updateStones(camera.position);
     // Both cameras see the same pose. Only the sky moves between passes.
     scene.updateMatrixWorld();
     activity.refreshParts();
+    // Three r170 increments its upload cache key between scene projection
+    // and shadow rendering. The last shadow pass can therefore share a key
+    // with the next projection and skip fresh instance matrices for hair,
+    // eyes and limbs. Give the new pose its own key before any camera draws.
+    if(T.REVISION==='170') renderer.info.render.frame++;
     renderReflection();
     sky.position.copy(camera.position);
     sky.updateMatrixWorld();
     if(mode==='drive') drive.renderMirrors(renderer,skyTime,phone);
+    renderer.shadowMap.autoUpdate=updateShadow;
     renderer.render(scene,camera);
+    renderer.shadowMap.autoUpdate=true;
     if((mode==='fly'||mode==='boat')&&!phone) filterFlight();
   }
+  // The root never moves. Avoid forcing its static descendants to recompute
+  // world transforms. Moving groups keep Three's normal update behaviour.
+  scene.matrixAutoUpdate=false;
   scene.matrixWorldAutoUpdate=false;
   render(last);
   renderer.setAnimationLoop(render);

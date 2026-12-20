@@ -331,16 +331,48 @@ export function addTerrainDetail(surface,riverMask,contactMap){
       diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.28,.26,.217)*(1.+soilDetail.r),shore*.38);
       diffuseColor.rgb*=1.-.38*wetSand*shore;
       surfaceHeight+=shore*(soilDetail.g*.043+soilDetail.b*.009);
+      // Long, braided strips of coarse material on the east bank.
+      float reachMask=smoothstep(145.,280.,land.y)*(1.-smoothstep(930.,1170.,land.y));
+      float barLimit=land.x-.093*land.y+39.*(landVariation-.6);
+      float apron=reachMask*smoothstep(-160.,-95.,land.x)*(1.-smoothstep(-12.,83.,barLimit));
+      // Follow the exposed low banks through the bazar and around the
+      // upstream bend. Let the local slope and height set the beach width.
+      float crossStream=land.x+170.-min(0.,land.y+370.)*.42;
+      float upstream=smoothstep(-1080.,-830.,land.y)*(1.-smoothstep(-20.,9.,land.y))
+        *(1.-smoothstep(206.,286.,abs(crossStream)));
+      float bankHeight=aboveWater+1.45*(landVariation-.65);
+      float lowBank=upstream*(1.-smoothstep(3.3,6.8,bankHeight))
+        *(1.-smoothstep(.08,.235,terrainSlope))*(1.-.8*cover);
+      float sandShare=0.;
+      if(lowBank>.001){
+        vec2 drift=vec2(crossStream*.095,land.y*.028)+ridgeDetail.xy*.56;
+        float patches=valueNoise(drift)*.7+.3*valueNoise(drift*2.43);
+        sandShare=smoothstep(.23,.78,patches+.09*smoothstep(-10.,90.,crossStream))
+          *mix(.46,1.,smoothstep(.12,1.65,bankHeight));
+      }
       // Pale gravel fan around the pier, fading into the higher wooded bank.
       float barEdge=length((land-vec2(26.,4.))/vec2(188.,284.));
       float barMask=(1.-smoothstep(.74,1.05,barEdge+.09*(landVariation-.6)))
         *(1.-smoothstep(5.6,11.,aboveWater))*(1.-cover)*(1.-smoothstep(.08,.24,terrainSlope));
+      barMask=max(barMask,apron*(1.-smoothstep(3.6,6.,aboveWater))*(1.-cover));
+      // Sandy deposits beyond the end of the intake, with a coarser
+      // fringe along the opposite bank. Keep the upper terraces clear.
+      float damBank=(1.-smoothstep(310.,440.,land.y))
+        *(1.-smoothstep(2.7,5.2,bankHeight))*(1.-smoothstep(.08,.24,terrainSlope));
+      float beachStart=land.y+5.*(landVariation-.65);
+      float gateBeach=damBank*smoothstep(193.,213.,beachStart)
+        *smoothstep(-346.,-319.,land.x)*(1.-smoothstep(-258.,-220.,land.x));
+      float eastBeach=damBank*smoothstep(4.,60.,land.y)
+        *smoothstep(-150.,-97.,land.x)*(1.-smoothstep(-38.,-6.,land.x));
+      barMask=max(max(barMask,lowBank),max(gateBeach,eastBeach));
       if(barMask>.001){
         float streak=valueNoise(land*vec2(.11,.034)+ridgeDetail.xy*.42);
         vec4 coarse=texture2D(pebbleMap,land/14.6);
         vec4 small=texture2D(pebbleMap,brokenSlope/5.3);
         vec4 cobbles=mix(small,coarse,smoothstep(.14,.88,streak));
         float lightness=.69+.37*streak+.46*(chips-.5)+.27*soilDetail.r;
+        float swale=valueNoise(vec2((land.x-.135*land.y)*.064,land.y*.012)+ridgeDetail.rg*.56);
+        lightness*=.74+.38*smoothstep(.22,.8,swale);
         vec3 bed=cobbles.rgb*vec3(.99,.98,.99)*lightness;
         bed*=mix(.43,1.,smoothstep(.08,1.12,aboveWater+.32*soilDetail.r));
         diffuseColor.rgb=mix(diffuseColor.rgb,bed,barMask*(.83+.15*streak));
@@ -360,8 +392,25 @@ export function addTerrainDetail(surface,riverMask,contactMap){
         float bars=valueNoise(land*vec2(.082,.037));
         float gravelDetail=.86+bars*.23+(aggregate-.5)*fineFade*.24;
         vec3 gravelColor=mix(diffuseColor.rgb,vec3(.44,.40,.32),.31)*gravelDetail;
-        diffuseColor.rgb=mix(diffuseColor.rgb,gravelColor,riverSurface.b*.78);
+        diffuseColor.rgb=mix(diffuseColor.rgb,gravelColor,riverSurface.b*.78*(1.-barMask));
         surfaceHeight+=(aggregate-.5)*.062*fineFade*riverSurface.b;
+      }
+      // Fine warm sand on the canal side with darker wet gravel seams.
+      float setback=39.*exp(-pow(abs(land.y-346.)/85.,2.));
+      float beach=reachMask*smoothstep(191.,210.,beachStart)*(1.-smoothstep(-225.,-170.,land.x))
+        *smoothstep(-332.,-295.,land.x+land.y*.15-setback+13.*(landVariation-.6))*(1.-smoothstep(3.2,5.2,aboveWater));
+      float sandLenses=smoothstep(.21,.93,landVariation+.23*ridgeDetail.g);
+      beach=max(beach,lowBank*sandShare);
+      beach=max(beach,max(gateBeach*(.49+.5*sandLenses),eastBeach*.74*sandLenses));
+      if(beach>.001){
+        float ribbons=valueNoise(vec2(land.x*.073,land.y*.017)+ridgeDetail.rg*.6);
+        float wash=smoothstep(.39,.81,ribbons)*(1.-smoothstep(.3,2.35,aboveWater));
+        float shoals=valueNoise(land*vec2(.034,.011)+ridgeDetail.rg*.25);
+        vec4 shingle=texture2D(pebbleMap,brokenSlope/4.8);
+        vec3 sand=vec3(.56,.521,.46)*(.71+.32*shoals+.22*ribbons+.18*soilDetail.r+.25*soilDetail.g);
+        sand=mix(sand,shingle.rgb,wash*.8)*(1.-wetSand*.47);
+        diffuseColor.rgb=mix(diffuseColor.rgb,sand,beach*.94);
+        surfaceHeight+=beach*(wash*shingle.a*.04+soilDetail.b*.012)*fineFade;
       }
     `).replace('#include <normal_fragment_maps>',`
       #include <normal_fragment_maps>

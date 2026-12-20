@@ -42,7 +42,7 @@ function leafSpray(){
   return map;
 }
 
-function makeTemplate(kind,detailed){
+function makeTemplate(kind,detailed,distant=false){
   const positions=[],normals=[],colors=[],uv=[];
   const palette=[
     [0x23361e,0x4a6030,0x686a43],
@@ -52,7 +52,7 @@ function makeTemplate(kind,detailed){
   ];
   const [shade,sunlit,bark]=palette[kind].map(hex=>new T.Color(hex));
   const crown=detailed?new T.PlaneGeometry():new T.IcosahedronGeometry(1,0);
-  const branch=new T.CylinderGeometry(.48,1,1,detailed?6:5,1,true);
+  const branch=new T.CylinderGeometry(.48,1,1,detailed?6:distant?3:5,1,true);
   const transform=new T.Matrix4(),normalMatrix=new T.Matrix3();
   const v=new T.Vector3(), n=new T.Vector3();
   const orientation=new T.Quaternion();
@@ -97,7 +97,10 @@ function makeTemplate(kind,detailed){
   const fork=new T.Vector3(.016,shrub?.12:tall?.44:.31,-.012);
   const leader=new T.Vector3(-.048,shrub?.68:.81,.024);
   addBranch(new T.Vector3(0,-.07,0),detailed?fork:leader,shrub?.022:.029);
-  for(let i=0;i<5;i++){
+  // At a few pixels across a single shaded crown retains the silhouette.
+  if(distant){
+    append(crown,new T.Vector3(0,.675,0),new T.Vector3(.42,.335,.42),orientation,sunlit,true);
+  }else for(let i=0;i<5;i++){
     const angle=i*2.4+kind;
     const reach=spread*(.49+.17*Math.sin(i*4+kind));
     const tip=i===4?leader:new T.Vector3(Math.cos(angle)*reach,
@@ -133,6 +136,8 @@ export function addVegetation({scene,atFooting,sampleGround,random,skyUniforms,p
   addCloudShadows(surface,skyUniforms);
   addCloudShadows(foliage,skyUniforms);
   const templates=Array.from({length:4},(_,kind)=>[makeTemplate(kind,false),makeTemplate(kind,true)]);
+  const skyline=makeTemplate(0,false,true);
+  const distantWidth=[1,.77,1.22,1.06],distantLight=[1,1.13,1.29,1.26];
   const tiles=new Map();
   function addPlant(kind,plant,regional=false){
     const {x,y,z,height}=plant;
@@ -169,6 +174,13 @@ export function addVegetation({scene,atFooting,sampleGround,random,skyUniforms,p
   const dummy=new T.Object3D();
   const tint=new T.Color();
   for(const tile of tiles.values()){
+    // Interleave species in the low-resolution buffer. Prefix counts let us
+    // exchange individual trees at distance without moving or duplicating them.
+    const distant=tile.distant=new T.InstancedMesh(skyline,surface,tile.count);
+    distant.name='Distant canopy';
+    distant.visible=false;
+    distant.matrixAutoUpdate=false;
+    const order=[];
     tile.plants.forEach((plants,kind)=>{
       if(plants.length===0) return;
       const levels=templates[kind];
@@ -188,6 +200,7 @@ export function addVegetation({scene,atFooting,sampleGround,random,skyUniforms,p
           mesh.setColorAt(i,tint);
         }
         mesh.computeBoundingSphere();
+        mesh.matrixAutoUpdate=false;
         mesh.receiveShadow=true;
         mesh.castShadow=kind===3||index===1;
         if(tile.regional) mesh.name='Downstream canopy tile';
@@ -195,29 +208,62 @@ export function addVegetation({scene,atFooting,sampleGround,random,skyUniforms,p
         scene.add(mesh);
         return mesh;
       });
-      tile.meshes.push({levels:meshes,total:plants.length});
+      const counts=new Uint32Array(tile.count+1);
+      tile.meshes.push({levels:meshes,total:plants.length,counts});
+      for(let i=0;i<plants.length;i++){
+        order.push({plant:plants[i],kind,counts,rank:(i+.5)/plants.length});
+      }
     });
+    order.sort((a,b)=>a.rank-b.rank);
+    order.forEach(({plant,kind,counts},i)=>{
+      const {x,y,z,width,height,angle,brightness}=plant;
+      const scale=height*width*distantWidth[kind];
+      dummy.position.set(x,y-(kind===2?.095:0)*height,z);
+      dummy.rotation.y=angle;
+      dummy.scale.set(scale,height,scale);
+      dummy.updateMatrix();
+      distant.setMatrixAt(i,dummy.matrix);
+      const warmth=.075*Math.sin(x*.74+z*.51);
+      distant.setColorAt(i,tint.setRGB(1+warmth,1,1-warmth).multiplyScalar(brightness*distantLight[kind]));
+      counts[i+1]=1;
+    });
+    for(const {counts} of tile.meshes){
+      for(let i=1;i<counts.length;i++) counts[i]+=counts[i-1];
+    }
+    distant.computeBoundingSphere();
+    distant.count=0;
+    scene.add(distant);
     tile.y=tile.heightSum/tile.count;
     tile.phase=0;
     // Offset sparse groups so single-tree tiles do not all switch together.
     tile.shift=18*Math.sin(tile.x*.31+tile.z*.57);
     tile.plants=null;
   }
+  const lastPosition=new T.Vector3(Infinity,Infinity,Infinity);
   return cameraPosition=>{
+    if(lastPosition.distanceToSquared(cameraPosition)<1) return;
+    lastPosition.copy(cameraPosition);
     const {x,y,z}=cameraPosition;
     for(const tile of tiles.values()){
       const distanceSq=(x-tile.x)**2+(z-tile.z)**2+(y-tile.y)**2;
       const middle=(tile.regional?305:detailDistance+25)+tile.shift;
       const band=tile.regional?135:70;
-      if(tile.phase===0&&distanceSq>(middle+band)**2) continue;
+      const start=(tile.regional?680:440)+tile.shift;
+      if(tile.distant.count===tile.count&&distanceSq>=(start+300)**2) continue;
+      const distance=Math.sqrt(distanceSq);
+      const count=Math.round(tile.count*T.MathUtils.smoothstep(distance,start,start+300));
+      const changed=count!==tile.distant.count;
+      tile.distant.count=count;
+      tile.distant.visible=count>0;
+      if(!changed&&tile.phase===0&&distance>middle+band) continue;
       // A small dead band prevents oscillation when hovering at a boundary.
-      const target=1-T.MathUtils.smoothstep(Math.sqrt(distanceSq),middle-band,middle+band);
+      const target=1-T.MathUtils.smoothstep(distance,middle-band,middle+band);
       const phase=target===0||target===1?target:T.MathUtils.clamp(tile.phase,target-.035,target+.035);
-      if(phase===tile.phase) continue;
+      if(!changed&&phase===tile.phase) continue;
       tile.phase=phase;
-      for(const {levels:[far,near],total} of tile.meshes){
+      for(const {levels:[far,near],total,counts} of tile.meshes){
         near.count=Math.round(total*phase);
-        far.count=total-near.count;
+        far.count=total-near.count-counts[count];
         near.visible=near.count>0;
         far.visible=far.count>0;
       }

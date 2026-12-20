@@ -1,6 +1,6 @@
 import {finish} from './surface-detail.js';
 import * as T from 'three';
-import {buildMainCanal,openCanalOutlines} from './main-canal.js?v=lined-reaches';
+import {buildMainCanal,openCanalOutlines} from './main-canal.js?v=slate-lining';
 
 // OpenStreetMap ways 506335408–506335411 in bridge-local metres.
 const mouth=[-315.75,80.04], riverEnd=[-303.29,165.12];
@@ -9,7 +9,16 @@ const gateWest=northBank.at(-1), gateEast=[-355.39,183.10];
 const rearWest=[-396.82,176.30], rearEast=[-357.44,189.88];
 const eastBank=[gateEast,[-358.53,178.35],[-355.73,171.80],[-349.52,165.77],[-339.72,164.30],riverEnd];
 const basinBack=[rearWest,[-398.64,187.34],[-393.26,216.82],[-378.73,222.00],[-374.91,221.78],[-359.73,192.34],rearEast];
-const riverFace=[[-302.82,78.44],[-299.68,93.12],[-295.47,119.10],[-288,163.18]];
+const riverFace=[[-302.82,78.44],[-299.34,93.12],[-293.16,119.10],[-288,163.18]];
+// The downstream wing returns diagonally into the beach. The free end
+// and the slight bend in the gate line are estimated from the aerial view.
+const wingRoot=riverFace.at(-1),wingTip=[-316,199];
+const wingRun=wingTip[1]-wingRoot[1];
+const wingX=z=>T.MathUtils.lerp(wingRoot[0],wingTip[0],(z-wingRoot[1])/wingRun);
+const wingWidth=3.1;
+const returnRun=15;
+const wingToe=[wingRoot,wingTip,[-319,214],[-299,201],[-272,wingRoot[1]]];
+const wingWater=polygonShader('inWingWater',wingToe);
 const bankIntake=[mouth,...riverFace,riverEnd];
 const outline=[...northBank,...basinBack,...eastBank,...riverFace.slice().reverse()];
 
@@ -32,6 +41,10 @@ function insideOutline(x,z,polygon){
 
 function contains(x,z){
   if(x< -1180||x> -280||z<terraceCrest[0][1]||z>3040) return false;
+  if(z>=wingRoot[1]&&z<=wingTip[1]+returnRun){
+    const edge=z<=wingTip[1]?wingX(z):wingTip[0]-3*(z-wingTip[1])/returnRun;
+    if(x<=edge+.25&&x>=edge-wingWidth-16) return true;
+  }
   if(x>=-399&&z<=222&&(insideOutline(x,z,outline)||insideOutline(x,z,terraceOutline))){
     return true;
   }
@@ -73,9 +86,10 @@ function insetOutline(points,metres){
 const waterEdge=[[-300,-10],[-300,2],[-294,14],[-292,60],[-300,73],[-305,79],[-299,113],[-266,113],[-266,-10]];
 const forebay=polygonShader('inForebay',waterEdge);
 function inForebay(x,z){
+  if(z>=wingRoot[1]&&z<=wingTip[1]+returnRun) return insideOutline(x,z,wingToe);
   return x>=-305&&x<=-266&&z>=-10&&z<=113&&insideOutline(x,z,waterEdge);
 }
-const footprintShader=polygonShader('inIntake',outline)+forebay;
+const footprintShader=polygonShader('inIntake',outline)+forebay+wingWater;
 const intakeCutShader=polygonShader('cutIntake',insetOutline(outline,.58));
 const terraceShader=polygonShader('inTerrace',insetOutline(terraceOutline,.68));
 const canalShader=openCanalOutlines.map((points,index)=>polygonShader('inCanal'+index,insetOutline(points,.75))).join('\n');
@@ -94,20 +108,16 @@ function cutTerrain(surface){
       .replace('#include <common>',`#include <common>
         varying vec2 vIntakePosition;
         ${intakeCutShader}
+        ${wingWater}
         ${forebay}
         ${terraceShader}
         ${canalShader}`)
       .replace('#include <clipping_planes_fragment>',
-        `#include <clipping_planes_fragment>\nif(cutIntake(vIntakePosition)||inForebay(vIntakePosition)||inTerrace(vIntakePosition)||${canalCuts}) discard;`);
+        `#include <clipping_planes_fragment>\nif(inWingWater(vIntakePosition)||cutIntake(vIntakePosition)||inForebay(vIntakePosition)||inTerrace(vIntakePosition)||${canalCuts}) discard;`);
   };
 }
 
 export function createIrrigationIntake({scene,terrain,groundHeight,riverLevel,clock,terrainUV,stairAccessHeight}){
-  // Share the valley ground shading without applying the canal cut twice.
-  const bank=terrain.clone();
-  bank.side=T.DoubleSide;
-  bank.onBeforeCompile=terrain.onBeforeCompile;
-  bank.customProgramCacheKey=()=>'canal-bank';
   cutTerrain(terrain);
   const group=new T.Group();
   group.name='Rani Jamara Kulariya | Chisapani intake';
@@ -227,11 +237,12 @@ export function createIrrigationIntake({scene,terrain,groundHeight,riverLevel,cl
     const t=i/intakeBays;
     const [x,z]=riverPoint(t);
     const pier=mesh(new T.BoxGeometry(2.8,riverDeckY-level-.42,1.05),stained);
-    pier.rotation.y=.17;
-    pier.position.set(x-.45,(riverDeckY+level+.42)/2,z);
+    const tangent=face.getTangent(t);
+    pier.rotation.y=Math.atan2(tangent.x,tangent.y);
+    pier.position.set(x-.45*tangent.y,(riverDeckY+level+.42)/2,z+.45*tangent.x);
     const toe=mesh(new T.BoxGeometry(2.8,1.92,1.05),wetConcrete);
     toe.rotation.y=pier.rotation.y;
-    toe.position.set(x-.45,level-.54,z);
+    toe.position.set(pier.position.x,level-.54,pier.position.z);
     // Continue the load path below the deck to the basin side.
     beam([x-1.55,z],lerp(mouth,riverEnd,t),level+3.1,.9,9.1,concrete);
   }
@@ -399,11 +410,41 @@ export function createIrrigationIntake({scene,terrain,groundHeight,riverLevel,cl
     tread(lip(edgeA),lip(edgeB),{point:edgeB,y:level-.22},{point:edgeA,y:level-.22},sand);
     panel(edgeA,edgeB,[terraceFooting(edgeA),terraceFooting(edgeB)],[level-.22,level-.22],wetConcrete);
   }
-  // Small red pennant on the sandy boat landing.
-  const flag=material(0xab3025,{side:T.DoubleSide});
+  // Nepal's two pennants share one cutout so both faces cast the same silhouette.
+  const cloth=document.createElement('canvas');
+  cloth.width=512;
+  cloth.height=624;
+  const ink=cloth.getContext('2d');
+  ink.fillStyle='#003893';
+  ink.fill(new Path2D('M0 0 L512 329 H230 L512 624 H0 Z'));
+  ink.fillStyle='#dc143c';
+  ink.fill(new Path2D('M18 33 L450 311 H188 L470 606 H18 Z'));
+  ink.fillStyle='#fff';
+  function rays(x,y,n,inner,outer){
+    ink.beginPath();
+    for(let i=0;i<2*n;i++){
+      const angle=Math.PI*i/n,r=i%2?inner:outer;
+      ink.lineTo(x+r*Math.sin(angle),y-r*Math.cos(angle));
+    }
+    ink.fill();
+  }
+  rays(134,462,12,65,96);
+  rays(134,239,16,39,58);
+  ink.fill(new Path2D('M44 209 Q134 298 224 209 C207 322 61 322 44 209'));
+  const map=new T.CanvasTexture(cloth);
+  map.colorSpace=T.SRGBColorSpace;
+  const flag=material(0xffffff,{map,side:T.DoubleSide,alphaTest:.45});
   const poleY=level+.57;
   strut([-292,poleY,37],[-292,poleY+2.65,37],.045,metal);
-  panel([-292,37],[-291.77,37.89],[poleY+1.92,poleY+2.01],[poleY+2.61,poleY+2.05],flag);
+  const fabric=new T.PlaneGeometry(1,1,24,4);
+  const {position,uv}=fabric.attributes;
+  for(let i=0;i<position.count;i++){
+    const u=uv.getX(i),v=uv.getY(i);
+    const fold=.055*u*Math.sin(9*u+v);
+    position.setXYZ(i,-292+.21*u+fold,poleY+2.61-1.12*(1-v)-.07*u*u,37+.89*u);
+  }
+  fabric.computeVertexNormals();
+  mesh(fabric,flag).name='Nepal flag | boat landing';
   for(const z of [stairStart,stairEnd]){
     const crest=terraceRow([-317,z],0),toe=terraceRow([-317,z],1);
     strut([-317,crest.y+.16,z],[-301,toe.y+.16,z],.38,concrete);
@@ -441,6 +482,71 @@ export function createIrrigationIntake({scene,terrain,groundHeight,riverLevel,cl
     const [x,z]=lerp(a,b,.5);
     const top=Math.max(riverDeckY,groundHeight(x,z)+.1);
     beam(a,b,(top+level-2)/2,1.9,top-level+2,concrete);
+  }
+
+  // Continue the gate deck with a stained retaining face, a narrow cap
+  // and a graded earthen shoulder behind it. Sample the same slope on foot.
+  const wingTop=riverDeckY+.025,base=level-2.1;
+  const toeX=wingTip[0]-3,toeZ=wingTip[1]+returnRun;
+  const toeY=groundHeight(toeX,toeZ)-.2;
+  const toeBackY=groundHeight(toeX-wingWidth,toeZ)-.2;
+  const wallSteps=24,returnSteps=12,columns=40;
+  const rows=[],positions=[],slopeUV=[],indices=[];
+  // Use shared vertices and the valley's world-aligned material. Roll the
+  // shoulder into the native triangles before the outer edge of the grid.
+  for(let i=0;i<=wallSteps+returnSteps;i++){
+    const t=Math.max(0,(i-wallSteps)/returnSteps);
+    const z=t>0?wingTip[1]+returnRun*t:wingRoot[1]+wingRun*i/wallSteps;
+    const edge=t>0?wingTip[0]-3*t:wingX(z);
+    const front={point:[edge,z],y:T.MathUtils.lerp(wingTop,toeY,t)};
+    const back={point:[edge-wingWidth,z],y:T.MathUtils.lerp(wingTop,toeBackY,t)};
+    const row=[front,back];
+    // Span the depression behind the wall instead of following its floor.
+    const width=35+1.7*Math.sin(z*.26)+1.2*Math.cos(z*.47)-7*t;
+    const inland=Math.min(wingTop,groundHeight(back.point[0]-width,z));
+    for(let j=0;j<=columns;j++){
+      const x=back.point[0]-j;
+      const ground=groundHeight(x,z);
+      const fade=T.MathUtils.smoothstep(j,0,width);
+      const taper=T.MathUtils.smoothstep(t,.12,1)*T.MathUtils.smoothstep(j,0,9);
+      const shoulder=T.MathUtils.lerp(back.y,inland,fade);
+      const feather=T.MathUtils.smoothstep(j/width,.42,1);
+      const y=T.MathUtils.lerp(shoulder,ground-.18,feather+(1-feather)*taper);
+      if(j) row.push({point:[x,z],y});
+      positions.push(x,y,z);
+      slopeUV.push(...terrainUV(x,z));
+      if(i&&j){
+        const d=i*(columns+1)+j,a=d-columns-2;
+        indices.push(a,a+1,d,a,d,d-1);
+      }
+    }
+    if(i){
+      const [prev,inner]=rows[i-1];
+      panel(prev.point,front.point,[base,base],[prev.y,front.y],stained);
+      tread(prev,inner,back,front,t>0?stained:concrete);
+      if(!t) beam(prev.point,front.point,wingTop-.16,.35,.32,concrete);
+    }
+    rows.push(row);
+  }
+  const slope=new T.BufferGeometry();
+  slope.setAttribute('position',new T.Float32BufferAttribute(positions,3));
+  slope.setAttribute('uv',new T.Float32BufferAttribute(slopeUV,2));
+  slope.setIndex(indices);
+  slope.computeVertexNormals();
+  railing(wingRoot,wingTip,wingTop);
+  function wingHeight(x,z){
+    if(z<wingRoot[1]||z>toeZ) return null;
+    const index=z<wingTip[1]?(z-wingRoot[1])/wingRun*wallSteps:
+      wallSteps+(z-wingTip[1])/returnRun*returnSteps;
+    const i=Math.min(rows.length-2,Math.floor(index));
+    const a=rows[i],b=rows[i+1],t=index-i;
+    const inset=T.MathUtils.lerp(a[0].point[0],b[0].point[0],t)-x;
+    if(inset<0||inset>wingWidth+columns) return null;
+    const j=inset<wingWidth?0:Math.min(columns,1+Math.floor(inset-wingWidth));
+    const u=j===0?inset/wingWidth:inset-wingWidth-j+1;
+    const y=u>t ? (1-u)*a[j].y+(u-t)*a[j+1].y+t*b[j+1].y
+      : (1-t)*a[j].y+(t-u)*b[j].y+u*b[j+1].y;
+    return Math.max(groundHeight(x,z),y);
   }
 
   // The mapped narrow strip separates the approach and regulator basins.
@@ -490,6 +596,8 @@ export function createIrrigationIntake({scene,terrain,groundHeight,riverLevel,cl
   // Keep separate batches for each finish and shadow setting.
   const batches=new Map();
   for(const object of [...group.children]){
+    // The cloth needs UVs, which the static concrete batches discard.
+    if(object.material===flag) continue;
     if(!object.isMesh||object.material.transparent||!object.geometry.index) continue;
     const key=object.material.id+':'+object.castShadow;
     if(!batches.has(key)) batches.set(key,{surface:object.material,shadow:object.castShadow,
@@ -511,10 +619,14 @@ export function createIrrigationIntake({scene,terrain,groundHeight,riverLevel,cl
     geometry.setIndex(indices);
     mesh(geometry,surface,shadow);
   }
+  // Keep terrain UVs out of the concrete batching pass.
+  mesh(slope,terrain,false);
   // Figure 5 in the 2016 hydraulic study puts the conveyance level about
   // 1.35 m below the river boundary. The change is inside the covered reach.
-  buildMainCanal({group,level:level-1.35,groundHeight,concrete,wetConcrete,clock,
-    bank,terrainUV});
+  // Separate finishes keep the gate deck and public stairs light.
+  const canalConcrete=finish(material(0x777873,{side:T.DoubleSide}),'concrete');
+  const canalToe=finish(material(0x525952,{side:T.DoubleSide}),'concrete');
+  buildMainCanal({group,level:level-1.35,groundHeight,concrete:canalConcrete,wetConcrete:canalToe,clock});
   function stairHeight(x,z){
     if(z<terraceCrest[0][1]||z>terraceCrest.at(-1)[1]) return null;
     const end=terraceCrest.findIndex((point,i)=>i>0&&point[1]>=z);
@@ -535,5 +647,5 @@ export function createIrrigationIntake({scene,terrain,groundHeight,riverLevel,cl
     const tread=steps?Math.floor(u*steps)/steps:u;
     return T.MathUtils.lerp(terraceRow(a,tread).y,terraceRow(b,tread).y,t);
   }
-  return {contains,inForebay,footprintShader,stairHeight};
+  return {contains,inForebay,footprintShader,stairHeight,wingHeight};
 }
