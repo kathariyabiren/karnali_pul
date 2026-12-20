@@ -47,8 +47,15 @@ function sampledRows(stations){
 
 export const openCanalOutlines=openReaches.map(reach=>reach.outline);
 
-export function buildMainCanal({group,level,groundHeight,concrete,wetConcrete,clock}){
+export function buildMainCanal({group,verge,terrainUV,level,groundHeight,concrete,wetConcrete,clock}){
   const recess=new T.MeshStandardMaterial({color:0x283632,roughness:1,side:T.DoubleSide});
+  const panelJoints=`
+      // Fade panel joints once they become smaller than a pixel.
+      vec2 spacing=vec2(5.,4.);
+      vec2 interval=abs(fract(canalDistance/spacing+.5)-.5)*spacing;
+      vec2 aa=max(vec2(.005),fwidth(canalDistance)*.5);
+      vec2 seam=(1.-smoothstep(.021-aa,.021+aa,interval))*(1.-smoothstep(vec2(.05),vec2(.4),aa));
+  `;
   const joints=concrete.clone();
   joints.customProgramCacheKey=()=>'canal-lining';
   joints.onBeforeCompile=shader=>{
@@ -57,12 +64,34 @@ export function buildMainCanal({group,level,groundHeight,concrete,wetConcrete,cl
       '#include <begin_vertex>','#include <begin_vertex>\ncanalDistance=uv;');
     shader.fragmentShader='varying vec2 canalDistance;\n'+shader.fragmentShader.replace(
       '#include <color_fragment>',`#include <color_fragment>
-      // Continue the lining joints across both shoulders. Fade subpixel seams.
-      vec2 spacing=vec2(5.,4.);
-      vec2 interval=abs(fract(canalDistance/spacing+.5)-.5)*spacing;
-      vec2 aa=max(vec2(.005),fwidth(canalDistance)*.5);
-      vec2 seam=(1.-smoothstep(.021-aa,.021+aa,interval))*(1.-smoothstep(vec2(.05),vec2(.4),aa));
+      ${panelJoints}
       diffuseColor.rgb*=1.-.52*max(seam.x,seam.y);
+    `);
+  };
+  // Use the same georeferenced ground, relief and cloud shading as the
+  // adjacent valley. The strip replaces the outer slab, with no overlay.
+  const configureGround=verge.onBeforeCompile;
+  verge.customProgramCacheKey=()=>'canal-verge';
+  verge.onBeforeCompile=shader=>{
+    configureGround.call(verge,shader);
+    shader.uniforms.panelColor={value:concrete.color};
+    shader.vertexShader='attribute vec2 bankUV; varying vec2 bankPoint;\n'+shader.vertexShader.replace(
+      '#include <begin_vertex>','#include <begin_vertex>\nbankPoint=bankUV;');
+    shader.fragmentShader='varying vec2 bankPoint; uniform vec3 panelColor;\n'+shader.fragmentShader.replace(
+      '#include <color_fragment>',`#include <color_fragment>
+      vec2 canalDistance=bankPoint;
+      ${panelJoints}
+      vec3 panel=panelColor*(1.-.52*max(seam.x,seam.y));
+      vec3 panelGrain=texture2D(landField,(land+detailPosition.y*vec2(.53,.89))/5.).rgb-.5;
+      panel*=1.+dot(panelGrain,vec3(1.,.67,.34))*.46;
+      // Fine dirt at the panel edges gives way to irregular dry grass.
+      float edge=abs(bankPoint.y)-17.7+2.8*(valueNoise(land*.24)-.5)
+        +1.3*(valueNoise(land*1.1)-.5)+panelGrain.r*.85;
+      vec3 soil=mix(diffuseColor.rgb,vec3(.205,.153,.092),.66)*(1.+panelGrain.g*.52);
+      vec3 margin=mix(soil,diffuseColor.rgb,smoothstep(.05,3.85,edge));
+      float coverEdge=smoothstep(-1.75,.65,edge);
+      diffuseColor.rgb=mix(panel,margin,coverEdge);
+      surfaceHeight*=coverEdge;
     `);
   };
   const water=new T.MeshStandardMaterial({color:0x397d79,roughness:.38,side:T.DoubleSide});
@@ -127,7 +156,8 @@ export function buildMainCanal({group,level,groundHeight,concrete,wetConcrete,cl
     for(let row=0;row<rows.length-1;row++){
       for(let i=0;i<count-1;i++){
         const a=base+row*count+i,b=a+count;
-        indices.push(a,b,a+1,a+1,b,b+1);
+        if(material===verge) indices.push(a,a+1,b,a+1,b+1,b);
+        else indices.push(a,b,a+1,a+1,b,b+1);
       }
     }
   }
@@ -135,7 +165,12 @@ export function buildMainCanal({group,level,groundHeight,concrete,wetConcrete,cl
     for(const [material,{positions,uv,indices}] of batches){
       const geometry=new T.BufferGeometry();
       geometry.setAttribute('position',new T.Float32BufferAttribute(positions,3));
-      geometry.setAttribute('uv',new T.Float32BufferAttribute(uv,2));
+      if(material===verge){
+        geometry.setAttribute('bankUV',new T.Float32BufferAttribute(uv,2));
+        const mapUV=[];
+        for(let i=0;i<positions.length;i+=3) mapUV.push(...terrainUV(positions[i],positions[i+2]));
+        geometry.setAttribute('uv',new T.Float32BufferAttribute(mapUV,2));
+      }else geometry.setAttribute('uv',new T.Float32BufferAttribute(uv,2));
       geometry.setIndex(indices);
       geometry.computeVertexNormals();
       const object=new T.Mesh(geometry,material);
@@ -147,7 +182,9 @@ export function buildMainCanal({group,level,groundHeight,concrete,wetConcrete,cl
   }
   const crest=row=>flowY(row)+freeboard;
   const bed=row=>flowY(row)-waterDepth;
-  const shoulder=(row,x,z)=>T.MathUtils.lerp(crest(row),Math.max(crest(row)+.25,groundHeight(x,z)),.54);
+  // Roll into the sampled ground with zero added slope at either end.
+  const shoulderAt=w=>(row,x,z)=>T.MathUtils.lerp(crest(row),groundHeight(x,z)-.02,
+    T.MathUtils.smoothstep(w,10.5,edgeWidth));
   const realGround=(row,x,z)=>groundHeight(x,z)-.02;
   const edgeWidth=corridorHalfWidth-.85;
   const bankFoot=(row,x,z)=>Math.min(realGround(row,x,z)-.45,bed(row));
@@ -172,8 +209,9 @@ export function buildMainCanal({group,level,groundHeight,concrete,wetConcrete,cl
     }
     const ground=w=>{const p=offset(row,w);return groundHeight(p.x,p.y)};
     const top=w=>Math.max(roof,ground(w)+.12);
-    const cap=[-24.4,-17.5,-10.5,-crestHalfWidth,-half,0,half,crestHalfWidth,10.5,17.5,24.4];
-    addMesh([row,back],cap.map(w=>[w,(r,x,z)=>r===row?top(w):Math.max(roof-.25,groundHeight(x,z)-.04)]),concrete);
+    const cap=[-24.4,-21,-17.5,-14,-10.5,-crestHalfWidth,-half,0,half,crestHalfWidth,10.5,14,17.5,21,24.4];
+    if(coverDirection<0) cap.reverse();
+    addMesh([row,back],cap.map(w=>[w,(r,x,z)=>r===row?top(w):Math.max(roof-.25,groundHeight(x,z)-.04)]),verge);
     const cross=[-half,0,half];
     for(let i=1;i<cross.length;i++){
       const a=cross[i-1],b=cross[i];
@@ -182,7 +220,7 @@ export function buildMainCanal({group,level,groundHeight,concrete,wetConcrete,cl
     for(const sign of [-1,1]){
       const inner=half*sign,edge=crestHalfWidth*sign;
       face(inner,edge,bed(row),bed(row),top(inner),top(edge),concrete);
-      const widths=[edge,10.5*sign,17.5*sign,(corridorHalfWidth+.4)*sign];
+      const widths=[edge,10.5*sign,14*sign,17.5*sign,21*sign,(corridorHalfWidth+.4)*sign];
       for(let i=1;i<widths.length;i++){
         const a=widths[i-1],b=widths[i];
         face(a,b,Math.min(bed(row),ground(a)-1),Math.min(bed(row),ground(b)-1),
@@ -214,10 +252,11 @@ export function buildMainCanal({group,level,groundHeight,concrete,wetConcrete,cl
       addMesh(rows,[[side*stainWidth,stain],[edge,crest],[edge,cap],
         [edge+side*.42,cap],[edge+side*.42,crest]],joints);
     }
-    addMesh(rows,[[-corridorHalfWidth-.40,realGround],[-edgeWidth,realGround],[-17.5,shoulder],
-      [-10.5,crest],[-crestHalfWidth-.42,crest]],joints);
-    addMesh(rows,[[crestHalfWidth+.42,crest],[10.5,crest],
-      [17.5,shoulder],[edgeWidth,realGround],[corridorHalfWidth+.40,realGround]],joints);
+    for(const side of [-1,1]){
+      const profile=[crestHalfWidth+.42,10.5,12,14,16,17.5,19,20.5,22,edgeWidth,corridorHalfWidth+.4]
+        .map(w=>[side*w,shoulderAt(w)]);
+      addMesh(rows,side<0?profile.reverse():profile,verge);
+    }
     // Carry the bank below the terrain cut so low and oblique views
     // cannot see through the seam between separate meshes.
     for(const side of [-1,1]){

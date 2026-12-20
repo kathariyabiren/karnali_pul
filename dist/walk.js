@@ -15,9 +15,9 @@ import {createBoat,raftLength,raftWidth} from './boat.js?v=valley-detail';
 import {createBoat as createMotorboat} from './motorboat.js?v=valley-detail';
 import {addPavementDetail,buildApproaches,setPavementUV} from './approaches.js?v=stair-landing';
 import {createBazarActivity} from './bazar-activity.js?v=garments';
-import {buildChisapani} from './town.js?v=school-yard';
+import {buildChisapani} from './town.js?v=canal-verge';
 import {addTelecomTower,inMastYard} from './telecom.js';
-import {createIrrigationIntake} from './irrigation.js?v=graded-wing';
+import {createIrrigationIntake} from './irrigation.js?v=canal-verge';
 
 const $ = selector => document.querySelector(selector);
 const scene = new T.Scene();
@@ -1445,7 +1445,7 @@ async function runWalkthrough(){
   const transmission=buildTransmission(scene,projectSite,streetGround);
   addTelecomTower(scene,streetGround);
   const town=await buildChisapani({scene,contactMap,night:sky.material.uniforms.night,footprints:mapData.buildings,
-    heightAt:streetGround,
+    heightAt:streetGround,inIrrigation:irrigation.contains,
     roadNear:highways.nearest,fitFootprint:lot=>highways.fitBuildingFootprint(lot,transmission.footprints),random});
   const townContains=(x,z)=>inMastYard(x,z)||town.contains(x,z);
   function sampleVegetationGround(x,z){

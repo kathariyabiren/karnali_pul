@@ -33,7 +33,7 @@ const schoolBlocks=new Map([
 const yard=[[-562,-143],[-561,-166],[-565,-190],[-552,-198],[-543,-206],
   [-493,-218],[-486,-198],[-485,-176],[-484,-152],[-496,-156],[-535,-146]];
 
-export async function buildChisapani({scene,footprints,heightAt,roadNear,fitFootprint,random,contactMap,night}){
+export async function buildChisapani({scene,footprints,heightAt,roadNear,fitFootprint,inIrrigation,random,contactMap,night}){
   const storefronts=[],batches=new Map(),displays=[],entries=[];
   let batch,groundLevel=0,windowSeed=0;
   const color=new T.Color();
@@ -60,6 +60,7 @@ export async function buildChisapani({scene,footprints,heightAt,roadNear,fitFoot
   const coordinate=(x,z)=>Math.floor(x/cell)+','+Math.floor(z/cell);
   const mappedBuildings=matchBazarBuildings(footprints);
   const fittedBuildings=new Map();
+  const excluded=new Set();
   // The old east wing occupied the open ground shown in the top view.
   // Its replacement is the long rear block next to the stepped building.
   const lots=footprints.map(p=>p[0].join()==='-499.55,-188.74'?rearWing:p);
@@ -69,6 +70,10 @@ export async function buildChisapani({scene,footprints,heightAt,roadNear,fitFoot
       Math.hypot(x-fitted[index-1][0],z-fitted[index-1][1])>.01);
     if(footprint.length<3) continue;
     fittedBuildings.set(original,footprint);
+    if(footprint.some(([x,z])=>inIrrigation(x,z))){
+      excluded.add(footprint);
+      continue;
+    }
     const xs=footprint.map(p=>p[0]),zs=footprint.map(p=>p[1]);
     for(let x=Math.floor(Math.min(...xs)/cell);x<=Math.floor(Math.max(...xs)/cell);x++){
       for(let z=Math.floor(Math.min(...zs)/cell);z<=Math.floor(Math.max(...zs)/cell);z++){
@@ -123,6 +128,7 @@ export async function buildChisapani({scene,footprints,heightAt,roadNear,fitFoot
   ctx.shadowBlur=6;
   ctx.shadowColor='rgba(0,0,0,.72)';
   for(const footprint of fittedBuildings.values()){
+    if(excluded.has(footprint)) continue;
     ctx.beginPath();
     for(const [x,z] of footprint) ctx.lineTo((x+944)*1.6,(z+440)*1.6);
     ctx.closePath();
@@ -161,6 +167,8 @@ export async function buildChisapani({scene,footprints,heightAt,roadNear,fitFoot
     const wall=facade?.wall??(civic==='police'?0xd6d9d2:civic==='hospital'?0xe1dfd0:baseWall);
     const sheet=roofs[Math.floor(pick()*roofs.length)];
     const pitch=area>32?pick():0;
+    // Consume the original style picks so removing a lot does not reshuffle town.
+    if(excluded.has(footprint)) continue;
     const flat=facade?facade.roofHeight===0:thirdStorey||(twoStoreys&&pitch<.58);
     const roof=facade?.roof??(flat?0x9b988c:sheet);
     const roofHeight=facade?.roofHeight??(flat?0:pitch>.29?Math.min(1.24,.24+Math.sqrt(area)*.067):.07);

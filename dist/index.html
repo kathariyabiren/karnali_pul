@@ -58,7 +58,7 @@
 <!-- /search -->
 <script type="importmap">{"imports":{"three":"./vendor/three.module.js"}}</script>
 <link rel="modulepreload" href="./vendor/three.module.js">
-<link rel="modulepreload" href="./walk.js?v=flight-aa">
+<link rel="modulepreload" href="./walk.js?v=canal-verge">
 <link rel="stylesheet" href="./style.css?v=mobile-screen">
 <style>
   .about { margin-top: 18px; max-width: 520px; font-size: 14px; line-height: 1.5; }
@@ -252,7 +252,7 @@
   if (location.protocol === 'file:') {
     showStartupError('Open the game through a local web server. See the README for the launch command.');
   } else {
-    import('./walk.js?v=flight-aa').catch(error => {
+    import('./walk.js?v=canal-verge').catch(error => {
       console.error(error);
       const detail = error instanceof Error ? error.message : 'A required game file failed to load.';
       showStartupError(`The 3D scene could not load. ${detail}`);

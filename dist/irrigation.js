@@ -1,6 +1,6 @@
 import {finish} from './surface-detail.js';
 import * as T from 'three';
-import {buildMainCanal,openCanalOutlines} from './main-canal.js?v=slate-lining';
+import {buildMainCanal,openCanalOutlines} from './main-canal.js?v=canal-verge';
 
 // OpenStreetMap ways 506335408–506335411 in bridge-local metres.
 const mouth=[-315.75,80.04], riverEnd=[-303.29,165.12];
@@ -92,7 +92,19 @@ function inForebay(x,z){
 const footprintShader=polygonShader('inIntake',outline)+forebay+wingWater;
 const intakeCutShader=polygonShader('cutIntake',insetOutline(outline,.58));
 const terraceShader=polygonShader('inTerrace',insetOutline(terraceOutline,.68));
-const canalShader=openCanalOutlines.map((points,index)=>polygonShader('inCanal'+index,insetOutline(points,.75))).join('\n');
+// Inset the long banks, but keep the end cut under each portal roof.
+// Otherwise a strip of grass pokes through the exposed concrete face.
+const canalShader=openCanalOutlines.map((points,index)=>{
+  const cut=insetOutline(points,.75);
+  const half=points.length/2;
+  for(const i of [0,half-1,half,points.length-1]){
+    const other=points.length-1-i;
+    const [x,z]=points[i], [dx,dz]=points[other];
+    const inset=.75/Math.hypot(dx-x,dz-z);
+    cut[i]=[x+(dx-x)*inset,z+(dz-z)*inset];
+  }
+  return polygonShader('inCanal'+index,cut);
+}).join('\n');
 const canalCuts=openCanalOutlines.map((_,index)=>'inCanal'+index+'(vIntakePosition)').join('||');
 
 // Cut the mapped footprint into the rendered terrain without lowering the
@@ -118,6 +130,9 @@ function cutTerrain(surface){
 }
 
 export function createIrrigationIntake({scene,terrain,groundHeight,riverLevel,clock,terrainUV,stairAccessHeight}){
+  // The shoulders use the valley finish inside the terrain cut.
+  const verge=terrain.clone();
+  verge.onBeforeCompile=terrain.onBeforeCompile;
   cutTerrain(terrain);
   const group=new T.Group();
   group.name='Rani Jamara Kulariya | Chisapani intake';
@@ -626,7 +641,7 @@ export function createIrrigationIntake({scene,terrain,groundHeight,riverLevel,cl
   // Separate finishes keep the gate deck and public stairs light.
   const canalConcrete=finish(material(0x777873,{side:T.DoubleSide}),'concrete');
   const canalToe=finish(material(0x525952,{side:T.DoubleSide}),'concrete');
-  buildMainCanal({group,level:level-1.35,groundHeight,concrete:canalConcrete,wetConcrete:canalToe,clock});
+  buildMainCanal({group,verge,terrainUV,level:level-1.35,groundHeight,concrete:canalConcrete,wetConcrete:canalToe,clock});
   function stairHeight(x,z){
     if(z<terraceCrest[0][1]||z>terraceCrest.at(-1)[1]) return null;
     const end=terraceCrest.findIndex((point,i)=>i>0&&point[1]>=z);
